@@ -11,6 +11,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"simpledrive/internal/syncproto"
 )
 
 const maxEvents = 200
@@ -32,14 +34,17 @@ type Status struct {
 	Autostart  bool       `json:"autostart"`
 	CanPick    bool       `json:"canPick"`
 	Hostname   string     `json:"hostname"`
+	Version    string     `json:"version"`
+	UpdateNote string     `json:"updateNote,omitempty"`
 }
 
 // Agent runs the sync in the background and lets the web UI start, stop and watch it.
 type Agent struct {
-	interval time.Duration
-	local    chan struct{}
-	kick     chan struct{}
-	w        *watcher
+	interval   time.Duration
+	local      chan struct{}
+	kick       chan struct{}
+	updateKick chan struct{}
+	w          *watcher
 
 	mu         sync.Mutex
 	cfg        *Config
@@ -51,12 +56,14 @@ type Agent struct {
 	opsTotal   int
 	inFlight   *Transfer
 	events     []Event
+	updateNote string
 	cancel     context.CancelFunc
 	done       chan struct{}
 }
 
 func NewAgent(interval time.Duration) *Agent {
-	a := &Agent{interval: interval, local: make(chan struct{}, 1), kick: make(chan struct{}, 1)}
+	a := &Agent{interval: interval, local: make(chan struct{}, 1), kick: make(chan struct{}, 1),
+		updateKick: make(chan struct{}, 1)}
 	if cfg, err := LoadConfig(); err == nil {
 		a.cfg = cfg
 	}
@@ -134,6 +141,11 @@ func (a *Agent) loop(ctx context.Context, cfg Config, done chan struct{}) {
 			wait = backoff
 			a.fail(err, time.Now().Add(wait))
 			log.Printf("sync failed, retrying in %s: %v", wait, err)
+			// Often the server has moved to a release this copy can't talk to.
+			select {
+			case a.updateKick <- struct{}{}:
+			default:
+			}
 		default:
 			backoff = 0
 			a.succeeded()
@@ -207,10 +219,12 @@ func (a *Agent) transfer(t *Transfer) {
 func (a *Agent) Status() Status {
 	host, _ := os.Hostname()
 	_, pickErr := exec.LookPath("zenity")
-	st := Status{Autostart: autostartEnabled(), CanPick: pickErr == nil, Hostname: host}
+	st := Status{Autostart: autostartEnabled(), CanPick: pickErr == nil, Hostname: host,
+		Version: syncproto.BuildVersion()}
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	st.UpdateNote = a.updateNote
 	st.Events = slices.Clone(a.events)
 	slices.Reverse(st.Events)
 	if a.cfg == nil {

@@ -341,3 +341,7 @@ label.check input {
   gap: 8px;
   margin-top: 14px;
 }
+
+#version {
+  margin-top: 14px;
+}

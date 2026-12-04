@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -50,7 +51,7 @@ func uiKey() (string, error) {
 }
 
 // Serve runs the sync with its web UI until the UI's Quit or ctx ends it.
-func Serve(ctx context.Context, addr string, openBrowser bool, interval time.Duration) error {
+func Serve(ctx context.Context, addr string, openBrowser, autoUpdate bool, interval time.Duration) error {
 	key, err := uiKey()
 	if err != nil {
 		return err
@@ -68,6 +69,17 @@ func Serve(ctx context.Context, addr string, openBrowser bool, interval time.Dur
 	a.start()
 	ctx, quit := context.WithCancel(ctx)
 	defer quit()
+	var updatedTo string
+	if autoUpdate {
+		if u, err := newUpdater(); err != nil {
+			log.Printf("updates are off: %v", err)
+		} else {
+			go a.updates(ctx, u, func() {
+				updatedTo = u.exe
+				quit()
+			})
+		}
+	}
 	srv := &http.Server{Handler: &uiServer{a: a, key: key, addr: addr, quit: quit}}
 	go func() {
 		<-ctx.Done()
@@ -86,7 +98,19 @@ func Serve(ctx context.Context, addr string, openBrowser bool, interval time.Dur
 		return err
 	}
 	a.stop()
+	if updatedTo != "" {
+		return restartAs(updatedTo)
+	}
 	return nil
+}
+
+// The page is already open, so the restarted copy mustn't open another.
+func restartAs(exe string) error {
+	args := os.Args[1:]
+	if !slices.Contains(args, "-no-browser") {
+		args = append(args, "-no-browser")
+	}
+	return reexec(exe, args)
 }
 
 func pingUI(addr string) bool {

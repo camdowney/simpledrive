@@ -17,6 +17,7 @@ import (
 	"simpledrive/internal/config"
 	"simpledrive/internal/handler"
 	"simpledrive/internal/syncclient"
+	"simpledrive/internal/syncproto"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -37,6 +38,9 @@ func main() {
 			return
 		case "devices":
 			runDevices(os.Args[2:])
+			return
+		case "version":
+			fmt.Println(syncproto.BuildVersion())
 			return
 		}
 	}
@@ -160,6 +164,7 @@ func runSync(args []string) {
 	uiAddr := fs.String("ui-addr", syncclient.DefaultUIAddr, "local address of the web page")
 	interval := fs.Duration("interval", 5*time.Minute, "full rescan interval, a backstop for missed changes")
 	foreground := fs.Bool("foreground", false, "stay attached to the terminal, logging to it")
+	noUpdate := fs.Bool("no-update", false, "don't replace this binary with the server's when they differ")
 	fs.Parse(args)
 
 	var err error
@@ -172,7 +177,7 @@ func runSync(args []string) {
 			fmt.Printf("SimpleDrive Sync is running in the background; its log is %s\n", lp)
 		}
 	default:
-		err = syncclient.Serve(ctx, *uiAddr, !*noBrowser, *interval)
+		err = syncclient.Serve(ctx, *uiAddr, !*noBrowser, !*noUpdate, *interval)
 	}
 	if err != nil {
 		log.Fatal(err)

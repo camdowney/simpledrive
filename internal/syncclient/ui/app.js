@@ -158,6 +158,9 @@ const renderMain = (s) => {
   $("pause").textContent = s.state === "paused" ? "Resume" : "Pause"
   $("sync-now").disabled = s.state === "paused"
   $("autostart").checked = s.autostart
+  $("version").textContent = `Version ${s.version}. Updates itself to match your drive's server.`
+  $("update-note").textContent = s.updateNote || ""
+  $("update-note").hidden = !s.updateNote
   renderEvents(s.events)
 }
 

@@ -124,6 +124,7 @@ func New(cfg *config.Config, webFS embed.FS) http.Handler {
 	s.mux.HandleFunc("/api/sync/delete", s.requireDevice(post(s.syncDeleteHandler)))
 	s.mux.HandleFunc("/api/sync/move", s.requireDevice(post(s.syncMoveHandler)))
 	s.mux.HandleFunc("/api/sync/mkdir", s.requireDevice(post(s.syncMkdirHandler)))
+	s.mux.HandleFunc("/api/sync/binary", s.requireDevice(get(s.syncBinaryHandler)))
 
 	// Root scope, so one worker covers the whole app; the version query busts it per build.
 	s.mux.HandleFunc("/sw.js", s.serviceWorkerHandler)

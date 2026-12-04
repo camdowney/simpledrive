@@ -660,3 +660,30 @@ func (s *server) syncMkdirHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
+
+// syncBinaryHandler — GET /api/sync/binary[?info=1]. Desktop clients update themselves from it.
+func (s *server) syncBinaryHandler(w http.ResponseWriter, r *http.Request) {
+	info, err := syncproto.Self()
+	if err != nil {
+		jsonErr(w, "can't read the server's binary", http.StatusInternalServerError)
+		return
+	}
+	if r.URL.Query().Has("info") {
+		writeJSON(w, http.StatusOK, info)
+		return
+	}
+	f, err := os.Open(syncproto.SelfPath())
+	if err != nil {
+		jsonErr(w, "can't read the server's binary", http.StatusInternalServerError)
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		jsonErr(w, "can't read the server's binary", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Sync-Binary-Hash", info.Hash)
+	http.ServeContent(w, r, "", fi.ModTime(), f)
+}

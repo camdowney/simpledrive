@@ -247,6 +247,14 @@ at any depth; one with a slash (`/build`) matches from the top.
 missing, as when the folder is an unmounted disk, sync stops rather than reading
 that as every file having been deleted. Symlinks aren't synced.
 
+**Updates:** The desktop copy keeps itself on the same build as your server.
+About once an hour, and whenever a sync fails, it compares its own binary with
+the server's. If they differ, it downloads the server's, checks it, swaps it in
+and restarts, so deploying the server is all an upgrade takes. This needs the
+binary somewhere you can write (like `~/.local/bin`) and both machines on the
+same CPU type; otherwise the page says an update is waiting. Turn it off with
+`simpledrive sync -no-update`.
+
 **Devices:** On the server, `simpledrive devices` lists the logged-in devices and
 `simpledrive devices -revoke laptop` logs one out. A device token works only for
 sync, so it can't create share links or empty the trash.

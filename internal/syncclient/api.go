@@ -107,6 +107,38 @@ func (a *api) login(ctx context.Context, username, password, device string) (str
 	return out.Token, nil
 }
 
+// errNoBinary is a server from before self-update, which has no binary to offer.
+var errNoBinary = errors.New("this server doesn't offer updates")
+
+func (a *api) binaryInfo(ctx context.Context) (syncproto.BinaryInfo, error) {
+	var out syncproto.BinaryInfo
+	resp, err := a.do(ctx, http.MethodGet, "/api/sync/binary", url.Values{"info": {"1"}}, nil, "")
+	if err != nil {
+		return out, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return out, errNoBinary
+	}
+	if err := statusErr(resp); err != nil {
+		return out, err
+	}
+	return out, json.NewDecoder(resp.Body).Decode(&out)
+}
+
+func (a *api) binary(ctx context.Context, w io.Writer) (hash string, err error) {
+	resp, err := a.do(ctx, http.MethodGet, "/api/sync/binary", nil, nil, "")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if err := statusErr(resp); err != nil {
+		return "", err
+	}
+	_, err = io.Copy(w, resp.Body)
+	return resp.Header.Get("X-Sync-Binary-Hash"), err
+}
+
 func (a *api) manifest(ctx context.Context) (map[string]syncproto.Entry, uint64, error) {
 	resp, err := a.do(ctx, http.MethodGet, "/api/sync/manifest", nil, nil, "")
 	if err != nil {
