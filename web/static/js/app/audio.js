@@ -337,6 +337,7 @@ const buildAudioPlayer = () => {
   player.addEventListener("pause", () => mark("paused"))
   for (const ev of ["play", "pause"]) player.addEventListener(ev, syncNowPlayingToggle)
   player.addEventListener("timeupdate", syncNowPlayingProgress)
+  watchSongHealth(player)
   // iOS falls back to its own skip buttons unless the handlers are re-registered per src load.
   player.addEventListener("loadedmetadata", () => {
     wireMediaSession(player)
@@ -359,7 +360,10 @@ const buildAudioPlayer = () => {
 // Shared by the viewer and the bar: points the one player at a song and starts it.
 const loadSong = (path, name, url, { paging = false } = {}) => {
   const player = audioPlayer() || buildAudioPlayer()
-  player.src = url
+  const held = takePrefetched(url)
+  player.src = held || url
+  holdBlob(held)
+  freshSong(url)
   player.play().catch(() => {}) // a reused player has no autoplay pass of its own
   loadTrackGain(path)
   state.audioSong = { path, name }
@@ -376,6 +380,7 @@ const stopAudio = () => {
     player.removeAttribute("src")
     player.load() // aborts the in-flight media fetch too
   }
+  forgetSong()
   clearMediaSession()
 }
 
@@ -384,6 +389,194 @@ const endAudioSession = () => {
   state.audioTags.clear()
   state.audioTagging = null
   shuffleOrder = []
+}
+
+// ─── Riding out a bad connection ──────────────────────────────────────────────
+
+// Bigger songs stream as before: two held in memory at once has to stay affordable on a phone.
+const PREFETCH_MAX = 64 * 1024 * 1024
+const STALL_MS = 15000
+const PREFETCH_LEAD_SECS = 90
+const PREFETCH_RETRY_MS = 10000
+const RETRY_MAX_MS = 15000
+// Loads that fail while the server answers fine; past this the file itself is taken to be bad.
+const BAD_LOADS_MAX = 3
+
+// The server URL, which the player's own src isn't when it plays a prefetched copy.
+let songUrl = ""
+// Not the element's paused flag: a failed load pauses it without the listener asking for that.
+let wantPlay = false
+let recovering = false
+let lastTime = 0
+let retryTimer = 0
+let retryDelay = 0
+let badLoads = 0
+let stallTimer = 0
+
+// The next song, fetched whole: iOS suspends a backgrounded page in the silence a slow load leaves.
+let prefetch = null
+let prefetchArmed = false
+let heldBlob = null
+
+const dropPrefetch = () => {
+  if (!prefetch) return
+  prefetch.ctrl.abort()
+  if (prefetch.objectUrl) URL.revokeObjectURL(prefetch.objectUrl)
+  prefetch = null
+}
+
+const takePrefetched = (url) => {
+  const done = prefetch?.url === url && prefetch.objectUrl
+  if (!done) {
+    dropPrefetch()
+    return null
+  }
+  prefetch = null
+  return done
+}
+
+// Released only once the player has moved off it, or the song it's playing would cut out.
+const holdBlob = (objectUrl) => {
+  if (heldBlob) URL.revokeObjectURL(heldBlob)
+  heldBlob = objectUrl
+}
+
+const prefetchNext = () => {
+  prefetchArmed = false
+  // A vault song's neighbour has no server URL; with autoplay off nothing would play it unasked.
+  if (state.audioMode === "off" || (state.inVault && !inBar)) return
+  const entry = songNeighbor(1)
+  if (!entry || fileType(entry.name) !== "audio" || entry.size > PREFETCH_MAX) return
+  const url = previewSrcs(entry, songPath(entry), entry.name, "audio", false).original
+  if (prefetch?.url === url) return
+  dropPrefetch()
+  const p = { url, ctrl: new AbortController(), objectUrl: null }
+  prefetch = p
+  fetch(url, { signal: p.ctrl.signal })
+    .then((res) => (res.ok ? res.blob() : null))
+    .then((blob) => {
+      if (blob && prefetch === p) p.objectUrl = URL.createObjectURL(blob)
+    })
+    .catch(() => {
+      if (prefetch !== p) return // dropped on purpose
+      prefetch = null
+      setTimeout(() => songUrl && (prefetchArmed = true), PREFETCH_RETRY_MS)
+    })
+}
+
+// Not sooner: on a weak connection the next song's download would starve the one playing.
+const prefetchDue = (player) => {
+  const { buffered, duration, currentTime } = player
+  const loaded = buffered.length && buffered.end(buffered.length - 1) >= duration - 1
+  return loaded || duration - currentTime < PREFETCH_LEAD_SECS
+}
+
+const freshSong = (url) => {
+  songUrl = url
+  wantPlay = true
+  recovering = false
+  lastTime = 0
+  retryDelay = 0
+  badLoads = 0
+  prefetchArmed = true
+  clearTimeout(retryTimer)
+  clearTimeout(stallTimer)
+  retryTimer = 0
+}
+
+const forgetSong = () => {
+  freshSong("")
+  wantPlay = false
+  prefetchArmed = false
+  dropPrefetch()
+  holdBlob(null)
+}
+
+const scheduleRetry = () => {
+  clearTimeout(stallTimer)
+  if (!songUrl || retryTimer) return
+  recovering = true
+  retryTimer = setTimeout(retrySong, retryDelay)
+  retryDelay = Math.min(Math.max(retryDelay * 2, 1000), RETRY_MAX_MS)
+}
+
+// Asks the server first, so a song that can never load is told apart from a connection that's down.
+const retrySong = async () => {
+  retryTimer = 0
+  const url = songUrl
+  const player = songPlayer
+  let res
+  try {
+    res = await fetch(url, { headers: { Range: "bytes=0-0" }, cache: "no-store" })
+  } catch {
+    if (url === songUrl) scheduleRetry()
+    return
+  }
+  res.body?.cancel().catch(() => {})
+  if (url !== songUrl) return
+  if (res.status === 401) {
+    recovering = false
+    if (isShareUrl()) showShareGone()
+    else showLogin()
+    return
+  }
+  const networkFault = player.error?.code === MediaError.MEDIA_ERR_NETWORK || !player.error
+  if (!res.ok || (!networkFault && ++badLoads > BAD_LOADS_MAX)) {
+    recovering = false
+    toast(`Couldn't play “${songTitle(state.audioSong.name)}”`, true)
+    if (state.audioMode !== "off") skipSong(1)
+    return
+  }
+  const at = lastTime
+  player.addEventListener("loadedmetadata", () => at && (player.currentTime = at), { once: true })
+  player.src = url
+  holdBlob(null)
+  if (wantPlay) player.play().catch(() => {})
+}
+
+const retryNow = () => {
+  if (!retryTimer) return
+  clearTimeout(retryTimer)
+  retryDelay = 0
+  retryTimer = 0
+  scheduleRetry()
+}
+
+const watchSongHealth = (player) => {
+  player.addEventListener("play", () => (wantPlay = true))
+  player.addEventListener("pause", () => {
+    if (!recovering && !player.error) wantPlay = false
+  })
+  player.addEventListener("playing", () => {
+    recovering = false
+    retryDelay = 0
+    badLoads = 0
+    clearTimeout(stallTimer)
+  })
+  player.addEventListener("timeupdate", () => {
+    if (player.seeking || !player.currentTime) return
+    lastTime = player.currentTime
+    clearTimeout(stallTimer)
+    if (prefetchArmed && prefetchDue(player)) prefetchNext()
+  })
+  player.addEventListener("error", () => songUrl && scheduleRetry())
+  // A dropped connection can leave the player waiting forever without ever raising an error.
+  for (const ev of ["waiting", "stalled"]) {
+    player.addEventListener(ev, () => {
+      if (!wantPlay || recovering) return
+      clearTimeout(stallTimer)
+      stallTimer = setTimeout(() => {
+        if (wantPlay && player.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) scheduleRetry()
+      }, STALL_MS)
+    })
+  }
+  addEventListener("online", retryNow)
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return
+    retryNow()
+    // A song started in the background can be refused its play; coming back gives it another go.
+    if (wantPlay && songUrl && player.paused && !recovering) player.play().catch(() => {})
+  })
 }
 
 // ─── Now playing bar ──────────────────────────────────────────────────────────
