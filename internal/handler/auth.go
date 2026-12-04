@@ -25,16 +25,9 @@ func (s *server) loginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Always run bcrypt (even on username mismatch) so timing hides which field was wrong.
-	userOK := subtle.ConstantTimeCompare([]byte(body.Username), []byte(s.cfg.Username)) == 1
-	passOK := bcrypt.CompareHashAndPassword([]byte(s.cfg.PasswordHash), []byte(body.Password)) == nil
-	if !userOK || !passOK {
-		s.limiter.RecordFail(r)
-		http.Error(w, "invalid username or password", http.StatusUnauthorized)
+	if !s.checkCredentials(w, r, body.Username, body.Password) {
 		return
 	}
-
-	s.limiter.Reset(r)
 	token, err := s.sessions.Create()
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -43,6 +36,20 @@ func (s *server) loginHandler(w http.ResponseWriter, r *http.Request) {
 
 	s.setSessionCookies(w, r, token, time.Now().Add(time.Duration(s.cfg.SessionHours)*time.Hour))
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// checkCredentials answers a wrong login itself; the caller has already passed the rate limiter.
+func (s *server) checkCredentials(w http.ResponseWriter, r *http.Request, username, password string) bool {
+	// Always run bcrypt (even on username mismatch) so timing hides which field was wrong.
+	userOK := subtle.ConstantTimeCompare([]byte(username), []byte(s.cfg.Username)) == 1
+	passOK := bcrypt.CompareHashAndPassword([]byte(s.cfg.PasswordHash), []byte(password)) == nil
+	if !userOK || !passOK {
+		s.limiter.RecordFail(r)
+		http.Error(w, "invalid username or password", http.StatusUnauthorized)
+		return false
+	}
+	s.limiter.Reset(r)
+	return true
 }
 
 func (s *server) setSessionCookies(w http.ResponseWriter, r *http.Request, token string, expires time.Time) {

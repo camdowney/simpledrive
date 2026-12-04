@@ -2,7 +2,7 @@
   "name": "simpledrive",
   "scripts": {
     "dev": "./dev.sh",
-    "format": "prettier --write web/static/js/ web/static/css/",
+    "format": "prettier --write web/static/js/ web/static/css/ internal/syncclient/ui/",
     "vendor:age": "esbuild build/vendor/age-entry.js --bundle --format=iife --global-name=age --minify --target=es2020 --outfile=web/static/vendor/age.min.js"
   },
   "devDependencies": {

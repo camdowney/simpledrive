@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SimpleDrive Sync</title>
+    <link rel="stylesheet" href="app.css" />
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <main class="card">
+      <header class="top">
+        <div class="brand">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.7M20 4v4.7h-4.7" />
+            <path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.3M4 20v-4.7h4.7" />
+          </svg>
+          SimpleDrive Sync
+        </div>
+        <span id="device" class="muted"></span>
+      </header>
+
+      <p id="loading" class="muted">Loading…</p>
+
+      <form id="setup" class="setup" hidden>
+        <h1 id="setup-title">Connect to your drive</h1>
+        <p class="muted" id="setup-lede">
+          Pick a folder on this computer and it stays in sync with your SimpleDrive, both ways.
+        </p>
+
+        <label>
+          Server address
+          <input
+            name="server"
+            inputmode="url"
+            placeholder="https://drive.example.com"
+            required
+            autofocus
+          />
+        </label>
+        <div class="pair">
+          <label>
+            Username
+            <input name="username" autocomplete="username" required />
+          </label>
+          <label>
+            Password
+            <input name="password" type="password" autocomplete="current-password" required />
+          </label>
+        </div>
+        <label>
+          Folder on this computer
+          <span class="with-button">
+            <input name="dir" value="~/Drive" required />
+            <button type="button" id="pick" class="btn" hidden>Browse…</button>
+          </span>
+        </label>
+        <label>
+          Name for this computer
+          <input name="device" required />
+          <small class="muted">Shown in the names of conflict copies made here.</small>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="autostart" checked />
+          Start syncing when I log in
+        </label>
+        <p class="note muted">
+          A folder that already has files is merged with the drive. Files that match on both sides
+          aren't copied again; any that differ are kept both ways.
+        </p>
+        <p id="setup-error" class="error" hidden></p>
+        <button type="submit" class="btn primary" id="connect">Start syncing</button>
+      </form>
+
+      <section id="main" hidden>
+        <div class="hero">
+          <span id="dot" class="dot"></span>
+          <div>
+            <h1 id="title"></h1>
+            <p id="subtitle" class="muted"></p>
+          </div>
+        </div>
+
+        <div id="progress" class="progress" hidden>
+          <div class="bar"><span id="bar-fill"></span></div>
+          <p id="progress-text" class="muted"></p>
+        </div>
+
+        <div id="alert" class="alert" hidden>
+          <p id="alert-text"></p>
+          <button type="button" id="relogin" class="btn" hidden>Sign in again</button>
+        </div>
+
+        <div class="actions">
+          <button type="button" id="sync-now" class="btn primary">Sync now</button>
+          <button type="button" id="pause" class="btn">Pause</button>
+          <button type="button" id="open-folder" class="btn">Open folder</button>
+          <button type="button" id="open-drive" class="btn">Open drive</button>
+        </div>
+
+        <h2>Recent activity</h2>
+        <ul id="events" class="events"></ul>
+        <p id="events-empty" class="muted">Nothing has changed since SimpleDrive Sync started.</p>
+
+        <h2>Settings</h2>
+        <label class="check">
+          <input type="checkbox" id="autostart" />
+          Start syncing when I log in
+        </label>
+        <div class="settings-actions">
+          <button type="button" id="signout" class="btn danger">Sign out of this computer</button>
+          <button type="button" id="quit" class="btn">Quit</button>
+        </div>
+      </section>
+
+      <section id="gone" hidden>
+        <h1>SimpleDrive Sync has quit</h1>
+        <p class="muted">Files won't sync until you open it again from your apps menu.</p>
+      </section>
+    </main>
+  </body>
+</html>

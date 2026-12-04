@@ -200,6 +200,59 @@ age -d -i vault.key index.age        # prints blob id -> filename as JSON
 age -d -i vault.key <blob-id> > my-file.pdf
 ```
 
+### Desktop sync
+
+The same binary keeps a folder on your computer in two-way sync with the drive.
+Edits on either side flow to the other within seconds. Deletes go to the trash
+on the other side (the drive's `.trash`, or your desktop's trash), so they can
+be undone.
+
+On your Linux desktop, download the binary (as in step 1, e.g. to
+`~/.local/bin/simpledrive`) and run it once:
+
+```sh
+simpledrive sync
+```
+
+This opens SimpleDrive Sync in your browser. Enter the drive's address, your
+login and the folder to sync, and it starts. It also adds itself to your apps
+menu and, unless you untick it, starts when you log in, so you won't need the
+terminal again. Opening it from the menu brings the page back. From there you
+can see what's syncing, follow recent activity, pause, sync now, sign out or quit.
+
+The page is only served on `127.0.0.1`, and only to a browser opened with the
+link from the app. Your device token is saved in `~/.config/simpledrive/sync.json`.
+
+<details>
+<summary>Without the browser</summary>
+
+`simpledrive sync init -server https://drive.example.com -dir ~/Drive` signs in from
+the terminal, and `simpledrive sync -once` syncs a single time and exits.
+`simpledrive sync -no-browser` runs in the background without opening the page.
+
+</details>
+
+**Conflicts:** If a file changes on both sides before they sync, both versions
+are kept: the server's keeps the name, and yours is saved beside it as
+`notes (conflict 2026-12-04 153000 laptop).md`. An edit always beats a delete.
+
+**Ignoring files:** List patterns in a `.sdignore` file at the top of the synced
+folder, one per line. A pattern with no slash (`node_modules`, `*.tmp`) matches
+at any depth; one with a slash (`/build`) matches from the top.
+
+**Safety:** The synced folder holds a `.sdsync-folder` marker. If it goes
+missing, as when the folder is an unmounted disk, sync stops rather than reading
+that as every file having been deleted. Symlinks aren't synced.
+
+**Devices:** On the server, `simpledrive devices` lists the logged-in devices and
+`simpledrive devices -revoke laptop` logs one out. A device token works only for
+sync, so it can't create share links or empty the trash.
+
+**Moving from Syncthing:** Stop Syncthing for the folder, then choose the same
+local folder when setting up. The first sync compares files by content,
+so files already in sync aren't transferred again. Any that differ are kept
+both ways as conflict copies.
+
 ## Configuration
 
 `setup` writes all seven keys below into `config.json`. Edit it in place to change anything.
@@ -216,7 +269,8 @@ age -d -i vault.key <blob-id> > my-file.pdf
 Alongside `config.json`, the server keeps `thumbcache/` (thumbnails),
 `prefs.json` (UI preferences), `tags.json` (tag catalog and assignments),
 `mounts.json` (S3 mount definitions, including credentials), `shares.json`
-(share tokens), and `trash.json` (where each trashed file came from). Keep `config.json` itself outside `root_dir`; anything inside it is servable, and several of these files hold secrets.
+(share tokens), `trash.json` (where each trashed file came from),
+`devices.json` (hashed sync device tokens), and `synchash.json` (cached file hashes for sync). Keep `config.json` itself outside `root_dir`; anything inside it is servable, and several of these files hold secrets.
 
 ## AI Disclaimer
 

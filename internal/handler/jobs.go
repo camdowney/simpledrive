@@ -64,6 +64,8 @@ type jobQueue struct {
 	order  []string
 	ch     chan string
 	nextID int
+	// onDone runs as each job ends: a transcode writes files the sync clients must hear about.
+	onDone func()
 }
 
 func newJobQueue() *jobQueue {
@@ -125,6 +127,9 @@ func (q *jobQueue) worker() {
 		j.cancel = nil
 		q.mu.Unlock()
 		cancel()
+		if q.onDone != nil {
+			q.onDone()
+		}
 		q.sweep()
 	}
 }

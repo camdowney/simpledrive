@@ -27,7 +27,7 @@ func compressible(contentType string) bool {
 	contentType = strings.TrimSpace(strings.ToLower(contentType))
 	switch contentType {
 	case "application/json", "application/javascript", "application/manifest+json",
-		"application/xml", "image/svg+xml":
+		"application/x-ndjson", "application/xml", "image/svg+xml":
 		return true
 	}
 	return strings.HasPrefix(contentType, "text/")

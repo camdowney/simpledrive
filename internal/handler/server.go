@@ -37,6 +37,10 @@ type server struct {
 
 	s3Mu      sync.Mutex
 	s3Clients map[string]*s3.Client
+
+	devicesMu    sync.Mutex
+	devicesCache jsonCache[device]
+	syncSt       syncState
 }
 
 func New(cfg *config.Config, webFS embed.FS) http.Handler {
@@ -55,6 +59,7 @@ func New(cfg *config.Config, webFS embed.FS) http.Handler {
 	go s.thumbs.gcLoop()
 	go s.trashGCLoop()
 	go s.uploadsGCLoop()
+	s.jobs.onDone = s.bumpSyncGen
 
 	staticFS, _ := fs.Sub(webFS, "web")
 	s.mux.Handle("/static/", s.revalidated(http.FileServer(http.FS(staticFS))))
@@ -109,10 +114,21 @@ func New(cfg *config.Config, webFS embed.FS) http.Handler {
 	s.mux.HandleFunc("/api/share/info", s.requireAccess(s.shareInfoHandler, accessInfo))
 	s.mux.HandleFunc("/s/", s.shareEntryHandler)
 
+	s.mux.HandleFunc("/api/sync/login", post(s.syncLoginHandler))
+	s.mux.HandleFunc("/api/sync/logout", s.requireDevice(post(s.syncLogoutHandler)))
+	s.mux.HandleFunc("/api/sync/manifest", s.requireDevice(get(s.syncManifestHandler)))
+	s.mux.HandleFunc("/api/sync/wait", s.requireDevice(get(s.syncWaitHandler)))
+	s.mux.HandleFunc("/api/sync/file", s.requireDevice(get(s.syncFileHandler)))
+	s.mux.HandleFunc("/api/sync/upload", s.requireDevice(s.syncUploadHandler))
+	s.mux.HandleFunc("/api/sync/commit", s.requireDevice(post(s.syncCommitHandler)))
+	s.mux.HandleFunc("/api/sync/delete", s.requireDevice(post(s.syncDeleteHandler)))
+	s.mux.HandleFunc("/api/sync/move", s.requireDevice(post(s.syncMoveHandler)))
+	s.mux.HandleFunc("/api/sync/mkdir", s.requireDevice(post(s.syncMkdirHandler)))
+
 	// Root scope, so one worker covers the whole app; the version query busts it per build.
 	s.mux.HandleFunc("/sw.js", s.serviceWorkerHandler)
 
-	return securityHeaders(compress(s.mux))
+	return securityHeaders(compress(s.bumpOnWrite(s.mux)))
 }
 
 // Restrictive CSP: script-src 'self' blocks uploaded-file XSS; 'unsafe-eval' is for the editor.

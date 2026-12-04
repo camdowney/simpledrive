@@ -26,6 +26,8 @@ type Config struct {
 	MountsPath     string `json:"-"`
 	SharesPath     string `json:"-"`
 	TrashIndexPath string `json:"-"`
+	DevicesPath    string `json:"-"`
+	SyncHashPath   string `json:"-"`
 }
 
 // DefaultTrashDays is the retention applied when trash_days is unset.
@@ -101,5 +103,7 @@ func Load(path string) (*Config, error) {
 	cfg.MountsPath = filepath.Join(dir, "mounts.json")
 	cfg.SharesPath = filepath.Join(dir, "shares.json")
 	cfg.TrashIndexPath = filepath.Join(dir, "trash.json")
+	cfg.DevicesPath = filepath.Join(dir, "devices.json")
+	cfg.SyncHashPath = filepath.Join(dir, "synchash.json")
 	return cfg, nil
 }

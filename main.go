@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"flag"
@@ -8,10 +9,14 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"runtime/debug"
+	"syscall"
+	"time"
 
 	"simpledrive/internal/config"
 	"simpledrive/internal/handler"
+	"simpledrive/internal/syncclient"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -22,9 +27,18 @@ var webFS embed.FS
 const configFile = "config.json"
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "setup" {
-		runSetup(os.Args[2:])
-		return
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "setup":
+			runSetup(os.Args[2:])
+			return
+		case "sync":
+			runSync(os.Args[2:])
+			return
+		case "devices":
+			runDevices(os.Args[2:])
+			return
+		}
 	}
 
 	// One 24MP decode alone needs ~150MB; a limit under that just makes the GC spin through it.
@@ -115,4 +129,75 @@ func runSetup(args []string) {
 	}
 
 	fmt.Printf("wrote %s\n", configFile)
+}
+
+// runSync is the desktop side: a background sync with a local web page to set it up and watch it.
+func runSync(args []string) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if len(args) > 0 && args[0] == "init" {
+		fs := flag.NewFlagSet("sync init", flag.ExitOnError)
+		server := fs.String("server", "", "the drive's URL, e.g. https://drive.example.com (required)")
+		dir := fs.String("dir", "", "local folder to keep in sync (required)")
+		device := fs.String("device", "", "name for this device on the server (default: hostname)")
+		username := fs.String("username", "", "login username (prompted when omitted)")
+		fs.Parse(args[1:])
+		if *server == "" || *dir == "" {
+			fmt.Fprintln(os.Stderr, "usage: simpledrive sync init -server <url> -dir <path> [-device <name>]")
+			fs.PrintDefaults()
+			os.Exit(1)
+		}
+		if err := syncclient.Init(ctx, *server, *dir, *device, *username); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+
+	fs := flag.NewFlagSet("sync", flag.ExitOnError)
+	once := fs.Bool("once", false, "sync once and exit, without the web page")
+	noBrowser := fs.Bool("no-browser", false, "don't open the web page at start, once set up")
+	uiAddr := fs.String("ui-addr", syncclient.DefaultUIAddr, "local address of the web page")
+	interval := fs.Duration("interval", 5*time.Minute, "full rescan interval, a backstop for missed changes")
+	fs.Parse(args)
+
+	var err error
+	if *once {
+		err = syncclient.RunOnce(ctx)
+	} else {
+		err = syncclient.Serve(ctx, *uiAddr, !*noBrowser, *interval)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+// runDevices lists or revokes the sync devices logged in to this server.
+func runDevices(args []string) {
+	fs := flag.NewFlagSet("devices", flag.ExitOnError)
+	revoke := fs.String("revoke", "", "name of a device to log out")
+	fs.Parse(args)
+
+	cfg, err := config.Load(configFile)
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
+	if *revoke != "" {
+		if err := handler.RevokeDevice(cfg, *revoke); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("revoked %s\n", *revoke)
+		return
+	}
+	devs, err := handler.ListDevices(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if len(devs) == 0 {
+		fmt.Println("no sync devices")
+		return
+	}
+	for _, d := range devs {
+		fmt.Printf("%s\tadded %s\n", d.Name, d.Created.Local().Format("2006-01-02 15:04"))
+	}
 }
