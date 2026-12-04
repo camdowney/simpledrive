@@ -34,10 +34,16 @@ const TempPrefix = ".sdsync-"
 // Version must match on both ends; bump it on any change to the wire format.
 const Version = 1
 
-// IgnoredName reports names neither side syncs: in-flight writes and editor lock files.
+// IgnoredName reports names neither side syncs: in-flight writes, lock files, Syncthing's own.
 func IgnoredName(name string) bool {
+	switch name {
+	case ".stfolder", ".stversions", ".stignore":
+		return true
+	}
 	switch {
 	case strings.HasPrefix(name, TempPrefix),
+		strings.HasPrefix(name, ".syncthing.") && strings.HasSuffix(name, ".tmp"),
+		strings.HasPrefix(name, "~syncthing~") && strings.HasSuffix(name, ".tmp"),
 		strings.HasPrefix(name, ".upload-") && strings.HasSuffix(name, ".tmp"),
 		strings.HasPrefix(name, ".blob-") && strings.HasSuffix(name, ".tmp"),
 		strings.HasPrefix(name, ".goutputstream-"),

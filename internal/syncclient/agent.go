@@ -3,9 +3,11 @@ package syncclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"os/exec"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -118,7 +120,7 @@ func (a *Agent) loop(ctx context.Context, cfg Config, done chan struct{}) {
 
 	var backoff time.Duration
 	for {
-		err := s.settle(ctx)
+		err := a.settleSafely(ctx, s)
 		if ctx.Err() != nil {
 			return
 		}
@@ -153,6 +155,17 @@ func (a *Agent) loop(ctx context.Context, cfg Config, done chan struct{}) {
 		case <-time.After(wait):
 		}
 	}
+}
+
+// A bug hit by one file shows on the page and is retried, rather than ending the whole process.
+func (a *Agent) settleSafely(ctx context.Context, s *syncer) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("sync pass panicked: %v\n%s", r, debug.Stack())
+			err = fmt.Errorf("internal error: %v", r)
+		}
+	}()
+	return s.settle(ctx)
 }
 
 func (a *Agent) fail(err error, retryAt time.Time) {

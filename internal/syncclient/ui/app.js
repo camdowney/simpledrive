@@ -195,24 +195,35 @@ const render = (s) => {
   renderMain(s)
 }
 
+const showOnly = (msg) => {
+  $("loading").textContent = msg
+  $("loading").hidden = false
+  $("main").hidden = $("setup").hidden = true
+}
+
 const poll = async () => {
+  let s
   try {
     const res = await fetch("/api/status")
     if (res.status === 401) {
-      $("loading").textContent = "Open SimpleDrive Sync from your apps menu to see this page."
-      $("loading").hidden = false
-      $("main").hidden = $("setup").hidden = true
+      showOnly("Open SimpleDrive Sync from your apps menu to see this page.")
       return
     }
-    render(await res.json())
+    s = await res.json()
   } catch {
     // The process is gone; a page that can't reach it says so instead of freezing.
-    if (!$("gone").hidden) return
-    $("loading").textContent = "SimpleDrive Sync isn't running. Open it from your apps menu."
-    $("loading").hidden = false
-    $("main").hidden = $("setup").hidden = true
+    if ($("gone").hidden) showOnly("SimpleDrive Sync isn't running. Open it from your apps menu.")
   }
-  setTimeout(poll, status && status.state === "syncing" ? 500 : 1500)
+  // Kept apart from the fetch, so a page bug isn't reported as the process having stopped.
+  if (s) {
+    try {
+      render(s)
+    } catch (err) {
+      showOnly(`This page hit an error: ${err.message}`)
+      console.error(err)
+    }
+  }
+  if ($("gone").hidden) setTimeout(poll, status && status.state === "syncing" ? 500 : 1500)
 }
 
 const act = (id, fn) => {

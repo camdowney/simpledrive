@@ -363,6 +363,27 @@ func TestSyncIgnoreFile(t *testing.T) {
 	}
 }
 
+// Both ends may still have Syncthing's folders from before the switch; neither side's may cross.
+func TestSyncSkipsSyncthingFiles(t *testing.T) {
+	r := newRig(t)
+	write(t, r.root, ".stversions/old~1.txt", "server history")
+	write(t, r.root, ".stfolder/.keep", "")
+	a := r.device("laptop")
+	write(t, a.root, ".stversions/mine~2.txt", "local history")
+	write(t, a.root, "docs/.syncthing.a.txt.tmp", "partial")
+	write(t, a.root, "docs/a.txt", "real")
+	r.sync(a)
+	if exists(r.root, ".stversions/mine~2.txt") || exists(r.root, "docs/.syncthing.a.txt.tmp") {
+		t.Fatal("Syncthing's local files reached the server")
+	}
+	if exists(a.root, ".stversions/old~1.txt") || exists(a.root, ".stfolder/.keep") {
+		t.Fatal("Syncthing's server files reached this computer")
+	}
+	if read(t, r.root, "docs/a.txt") != "real" {
+		t.Fatal("an ordinary file did not sync")
+	}
+}
+
 func TestServerRefusesStaleWrite(t *testing.T) {
 	r := newRig(t)
 	write(t, r.root, "f.txt", "v1")

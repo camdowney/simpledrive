@@ -159,12 +159,19 @@ func runSync(args []string) {
 	noBrowser := fs.Bool("no-browser", false, "don't open the web page at start, once set up")
 	uiAddr := fs.String("ui-addr", syncclient.DefaultUIAddr, "local address of the web page")
 	interval := fs.Duration("interval", 5*time.Minute, "full rescan interval, a backstop for missed changes")
+	foreground := fs.Bool("foreground", false, "stay attached to the terminal, logging to it")
 	fs.Parse(args)
 
 	var err error
-	if *once {
+	switch {
+	case *once:
 		err = syncclient.RunOnce(ctx)
-	} else {
+	case !*foreground && !syncclient.InBackground():
+		if err = syncclient.Background(append([]string{"sync"}, args...)); err == nil {
+			lp, _ := syncclient.LogPath()
+			fmt.Printf("SimpleDrive Sync is running in the background; its log is %s\n", lp)
+		}
+	default:
 		err = syncclient.Serve(ctx, *uiAddr, !*noBrowser, *interval)
 	}
 	if err != nil {

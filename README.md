@@ -214,21 +214,24 @@ On your Linux desktop, download the binary (as in step 1, e.g. to
 simpledrive sync
 ```
 
-This opens SimpleDrive Sync in your browser. Enter the drive's address, your
+It moves to the background, so you can close the terminal, and opens
+SimpleDrive Sync in your browser. Enter the drive's address, your
 login and the folder to sync, and it starts. It also adds itself to your apps
 menu and, unless you untick it, starts when you log in, so you won't need the
 terminal again. Opening it from the menu brings the page back. From there you
 can see what's syncing, follow recent activity, pause, sync now, sign out or quit.
 
 The page is only served on `127.0.0.1`, and only to a browser opened with the
-link from the app. Your device token is saved in `~/.config/simpledrive/sync.json`.
+link from the app. Your device token is saved in `~/.config/simpledrive/sync.json`,
+and the log goes to `~/.local/state/simpledrive/sync.log`.
 
 <details>
 <summary>Without the browser</summary>
 
 `simpledrive sync init -server https://drive.example.com -dir ~/Drive` signs in from
 the terminal, and `simpledrive sync -once` syncs a single time and exits.
-`simpledrive sync -no-browser` runs in the background without opening the page.
+`simpledrive sync -no-browser` runs in the background without opening the page,
+and `simpledrive sync -foreground` stays in the terminal and logs there.
 
 </details>
 
@@ -251,7 +254,8 @@ sync, so it can't create share links or empty the trash.
 **Moving from Syncthing:** Stop Syncthing for the folder, then choose the same
 local folder when setting up. The first sync compares files by content,
 so files already in sync aren't transferred again. Any that differ are kept
-both ways as conflict copies.
+both ways as conflict copies. Syncthing's own `.stfolder` and `.stversions` are
+left out on both sides, so they can be deleted once you've switched.
 
 ## Configuration
 

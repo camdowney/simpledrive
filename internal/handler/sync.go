@@ -226,6 +226,9 @@ func (s *server) syncManifestHandler(w http.ResponseWriter, r *http.Request) {
 			return filepath.SkipDir
 		}
 		if syncproto.IgnoredName(name) || d.Type()&fs.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		fi, err := d.Info()
@@ -486,7 +489,13 @@ func (s *server) treeMatches(rel, abs string, expect map[string]string) (bool, e
 		if err != nil {
 			return err
 		}
-		if p == abs || syncproto.IgnoredName(d.Name()) {
+		if p == abs {
+			return nil
+		}
+		if syncproto.IgnoredName(d.Name()) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		sub := rel + "/" + filepath.ToSlash(strings.TrimPrefix(p, abs+string(filepath.Separator)))
