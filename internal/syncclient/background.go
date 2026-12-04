@@ -2,10 +2,13 @@ package syncclient
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"simpledrive/internal/syncproto"
 )
 
 const bgEnv = "SIMPLEDRIVE_SYNC_BG"
@@ -23,8 +26,59 @@ func LogPath() (string, error) {
 // InBackground reports whether this process is the copy Background started.
 func InBackground() bool { return os.Getenv(bgEnv) != "" }
 
-// Background restarts the sync detached, so closing the terminal doesn't end it.
-func Background(args []string) error {
+func installedPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".local", "bin", "simpledrive"), nil
+}
+
+// Install copies this binary to ~/.local/bin, so the one it was started from can be deleted.
+func Install() (string, error) {
+	dst, err := installedPath()
+	if err != nil {
+		return "", err
+	}
+	self, err := syncproto.SelfHash()
+	if err != nil {
+		return "", err
+	}
+	if have, err := syncproto.HashFile(dst); err == nil && have == self {
+		return dst, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return "", err
+	}
+	src, err := os.Open(syncproto.SelfPath())
+	if err != nil {
+		return "", err
+	}
+	defer src.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".simpledrive-install-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = io.Copy(tmp, src)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp.Name(), 0o755)
+	}
+	// A copy already running keeps its own file: renaming over it leaves that intact.
+	if err == nil {
+		err = os.Rename(tmp.Name(), dst)
+	}
+	if err != nil {
+		return "", err
+	}
+	return dst, nil
+}
+
+// Background restarts the sync from exe, detached, so closing the terminal doesn't end it.
+func Background(exe string, args []string) error {
 	lp, err := LogPath()
 	if err != nil {
 		return err
@@ -40,10 +94,6 @@ func Background(args []string) error {
 		return err
 	}
 	defer logf.Close()
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
 	cmd := exec.Command(exe, args...)
 	cmd.Env = append(os.Environ(), bgEnv+"=1")
 	cmd.Stdout, cmd.Stderr = logf, logf

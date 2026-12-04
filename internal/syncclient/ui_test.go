@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"simpledrive/internal/syncproto"
 )
 
 func uiRig(t *testing.T) (*rig, *uiServer, string) {
@@ -146,5 +148,42 @@ func TestDesktopExecQuoting(t *testing.T) {
 	want := `"/home/me/My Apps/simple\\"drive\\$1%%"`
 	if got != want {
 		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+func TestEntriesFollowTheBinary(t *testing.T) {
+	uiRig(t)
+	os.MkdirAll(filepath.Dir(menuPath()), 0o755)
+	os.WriteFile(menuPath(), []byte("Exec=\"/gone/Downloads/simpledrive\" sync\n"), 0o644)
+	os.MkdirAll(filepath.Dir(autostartPath()), 0o755)
+	os.WriteFile(autostartPath(), []byte("Exec=\"/gone/Downloads/simpledrive\" sync -no-browser\n"), 0o644)
+	refreshEntries()
+	exe, _ := os.Executable()
+	for _, p := range []string{menuPath(), autostartPath()} {
+		b, _ := os.ReadFile(p)
+		if strings.Contains(string(b), "/gone/") || !strings.Contains(string(b), filepath.Base(exe)) {
+			t.Fatalf("%s still points at the old copy: %s", p, b)
+		}
+	}
+}
+
+func TestInstallCopiesToLocalBin(t *testing.T) {
+	uiRig(t)
+	dst, err := Install()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := installedPath(); dst != want {
+		t.Fatalf("installed to %s, want %s", dst, want)
+	}
+	self, _ := syncproto.SelfHash()
+	if got, _ := syncproto.HashFile(dst); got != self {
+		t.Fatal("the installed copy isn't this binary")
+	}
+	if again, err := Install(); err != nil || again != dst {
+		t.Fatalf("reinstall: %s %v", again, err)
+	}
+	if exe, _ := entryExe(); exe != dst {
+		t.Fatalf("entries would run %s, not the installed copy", exe)
 	}
 }

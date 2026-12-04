@@ -66,6 +66,9 @@ func Serve(ctx context.Context, addr string, openBrowser, autoUpdate bool, inter
 	}
 
 	a := NewAgent(interval)
+	if a.Configured() {
+		refreshEntries()
+	}
 	a.start()
 	ctx, quit := context.WithCancel(ctx)
 	defer quit()

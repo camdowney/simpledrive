@@ -172,8 +172,16 @@ func runSync(args []string) {
 	case *once:
 		err = syncclient.RunOnce(ctx)
 	case !*foreground && !syncclient.InBackground():
-		if err = syncclient.Background(append([]string{"sync"}, args...)); err == nil {
+		exe, ierr := syncclient.Install()
+		if ierr != nil {
+			log.Printf("couldn't copy to ~/.local/bin, so running from here: %v", ierr)
+			exe, _ = os.Executable()
+		}
+		if err = syncclient.Background(exe, append([]string{"sync"}, args...)); err == nil {
 			lp, _ := syncclient.LogPath()
+			if self, _ := os.Executable(); ierr == nil && self != exe {
+				fmt.Printf("Installed to %s; you can delete the file you ran.\n", exe)
+			}
 			fmt.Printf("SimpleDrive Sync is running in the background; its log is %s\n", lp)
 		}
 	default:

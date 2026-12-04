@@ -207,14 +207,16 @@ Edits on either side flow to the other within seconds. Deletes go to the trash
 on the other side (the drive's `.trash`, or your desktop's trash), so they can
 be undone.
 
-On your Linux desktop, download the binary (as in step 1, e.g. to
-`~/.local/bin/simpledrive`) and run it once:
+On your Linux desktop, download the binary (as in step 1) anywhere, such as
+your Downloads folder, and run it once:
 
 ```sh
-simpledrive sync
+chmod +x ~/Downloads/simpledrive
+~/Downloads/simpledrive sync
 ```
 
-It moves to the background, so you can close the terminal, and opens
+It copies itself to `~/.local/bin/simpledrive`, so you can delete the download,
+moves to the background, so you can close the terminal, and opens
 SimpleDrive Sync in your browser. Enter the drive's address, your
 login and the folder to sync, and it starts. It also adds itself to your apps
 menu and, unless you untick it, starts when you log in, so you won't need the
@@ -250,9 +252,8 @@ that as every file having been deleted. Symlinks aren't synced.
 **Updates:** The desktop copy keeps itself on the same build as your server.
 About once an hour, and whenever a sync fails, it compares its own binary with
 the server's. If they differ, it downloads the server's, checks it, swaps it in
-and restarts, so deploying the server is all an upgrade takes. This needs the
-binary somewhere you can write (like `~/.local/bin`) and both machines on the
-same CPU type; otherwise the page says an update is waiting. Turn it off with
+and restarts, so deploying the server is all an upgrade takes. This needs both
+machines on the same CPU type; otherwise the page says an update is waiting. Turn it off with
 `simpledrive sync -no-update`.
 
 **Devices:** On the server, `simpledrive devices` lists the logged-in devices and

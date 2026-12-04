@@ -3,6 +3,7 @@ package syncclient
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,12 +65,9 @@ func execArg(s string) string {
 }
 
 func desktopEntry(extra string) (string, error) {
-	exe, err := os.Executable()
+	exe, err := entryExe()
 	if err != nil {
 		return "", err
-	}
-	if real, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = real
 	}
 	return "[Desktop Entry]\nType=Application\nName=SimpleDrive Sync\n" +
 		"Comment=Keep a folder in sync with your SimpleDrive\n" +
@@ -84,6 +82,43 @@ func installMenuEntry() error {
 		return err
 	}
 	return writeAtomic(menuPath(), []byte(entry), 0o644)
+}
+
+// entryExe is the installed copy when there is one, so a download run once can be thrown away.
+func entryExe() (string, error) {
+	if p, err := installedPath(); err == nil {
+		if _, err := os.Stat(p); err == nil {
+			return p, nil
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	return exe, nil
+}
+
+// refreshEntries keeps the menu and login entries on a copy that still exists.
+func refreshEntries() {
+	exe, err := entryExe()
+	if err != nil {
+		return
+	}
+	// A copy deleted out from under the running process mustn't be what the next login looks for.
+	if _, err := os.Stat(exe); err != nil {
+		return
+	}
+	if err := installMenuEntry(); err != nil {
+		log.Printf("updating the apps menu entry: %v", err)
+	}
+	if autostartEnabled() {
+		if err := setAutostart(true); err != nil {
+			log.Printf("updating the login entry: %v", err)
+		}
+	}
 }
 
 func setAutostart(on bool) error {
