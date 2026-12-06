@@ -16,6 +16,7 @@ const (
 
 type attempt struct {
 	count    int
+	inflight int
 	first    time.Time
 	lockedAt time.Time
 }
@@ -59,24 +60,40 @@ func forwardedFor(req *http.Request, fallback string) string {
 	return fallback
 }
 
-func (r *RateLimiter) Allow(req *http.Request) bool {
+// Allow reserves a try until release, so a burst sent during the bcrypt check can't outrun maxFails.
+func (r *RateLimiter) Allow(req *http.Request) (release func(), ok bool) {
 	ip := r.remoteIP(req)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	a, ok := r.attempts[ip]
-	if !ok {
-		return true
-	}
 	now := time.Now()
-	if !a.lockedAt.IsZero() && now.Before(a.lockedAt.Add(lockoutDur)) {
-		return false
+	a := r.attempts[ip]
+	if a != nil {
+		if !a.lockedAt.IsZero() && now.Before(a.lockedAt.Add(lockoutDur)) {
+			return nil, false
+		}
+		if now.After(a.first.Add(failWindow)) {
+			a.count, a.first, a.lockedAt = 0, now, time.Time{}
+		}
+	} else {
+		a = &attempt{first: now}
+		r.attempts[ip] = a
 	}
-	if now.After(a.first.Add(failWindow)) {
-		delete(r.attempts, ip)
-		return true
+	if a.count+a.inflight >= maxFails {
+		return nil, false
 	}
-	return a.count < maxFails
+	a.inflight++
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.mu.Lock()
+			if r.attempts[ip] == a {
+				a.inflight--
+			}
+			r.mu.Unlock()
+		})
+	}, true
 }
 
 func (r *RateLimiter) RecordFail(req *http.Request) {
@@ -108,6 +125,9 @@ func (r *RateLimiter) cleanup() {
 		now := time.Now()
 		r.mu.Lock()
 		for ip, a := range r.attempts {
+			if a.inflight > 0 {
+				continue
+			}
 			if a.lockedAt.IsZero() && now.After(a.first.Add(failWindow)) {
 				delete(r.attempts, ip)
 			} else if !a.lockedAt.IsZero() && now.After(a.lockedAt.Add(lockoutDur)) {

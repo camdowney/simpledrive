@@ -11,10 +11,12 @@ import (
 
 func (s *server) loginHandler(w http.ResponseWriter, r *http.Request) {
 
-	if !s.limiter.Allow(r) {
+	release, ok := s.limiter.Allow(r)
+	if !ok {
 		http.Error(w, "too many attempts, try again later", http.StatusTooManyRequests)
 		return
 	}
+	defer release()
 
 	var body struct {
 		Username string `json:"username"`

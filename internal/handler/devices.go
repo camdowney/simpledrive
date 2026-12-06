@@ -73,10 +73,12 @@ func (s *server) requireDevice(next http.HandlerFunc) http.HandlerFunc {
 
 // syncLoginHandler — POST /api/sync/login. Re-login under a name replaces that device's token.
 func (s *server) syncLoginHandler(w http.ResponseWriter, r *http.Request) {
-	if !s.limiter.Allow(r) {
+	release, ok := s.limiter.Allow(r)
+	if !ok {
 		http.Error(w, "too many attempts, try again later", http.StatusTooManyRequests)
 		return
 	}
+	defer release()
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
