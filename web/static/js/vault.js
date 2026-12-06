@@ -4,6 +4,7 @@
 //   vault.recovery.age   the same identity, encrypted under a printed recovery code
 //   index.age            blob id -> real filename and folder, encrypted to the identity
 //   RECOVERY.md          plaintext instructions, so a backup explains itself
+//   recover.sh/.ps1      scripts that decrypt the whole vault with the age command
 //   <32 hex chars>       one file, encrypted to the identity
 //
 // The passphrase guards the key file alone; everything else is encrypted to the identity's
@@ -13,9 +14,10 @@ const Vault = (() => {
   const RECOVERY_FILE = "vault.recovery.age"
   const INDEX_FILE = "index.age"
   const DOC_FILE = "RECOVERY.md"
+  const SCRIPTS = ["recover.sh", "recover.ps1"]
 
   // Files that are vault machinery rather than user content, and so never appear in the listing.
-  const RESERVED = new Set([KEY_FILE, RECOVERY_FILE, INDEX_FILE, DOC_FILE])
+  const RESERVED = new Set([KEY_FILE, RECOVERY_FILE, INDEX_FILE, DOC_FILE, ...SCRIPTS])
 
   // Unlocked state. Held only here, never in localStorage, and dropped on lock or reload.
   let open = null // { path, identity, recipient, index, idleTimer }
@@ -269,7 +271,7 @@ const Vault = (() => {
     await putBytes(dir, KEY_FILE, await encToPassphrase(passphrase, identity))
     await putBytes(dir, RECOVERY_FILE, await encToPassphrase(recoveryCode, identity))
     await putBytes(dir, INDEX_FILE, await encToRecipient(recipient, JSON.stringify(emptyIndex())))
-    await putBytes(dir, DOC_FILE, new TextEncoder().encode(recoveryDoc()))
+    await refreshDocs(dir)
 
     open = { path: dir, identity, recipient, index: emptyIndex(), idleTimer: null }
     bump()
@@ -292,18 +294,29 @@ const Vault = (() => {
     const index = await readIndex(dir, identity)
     open = { path: dir, identity, recipient, index, idleTimer: null }
     bump()
-    refreshDoc(dir) // an older vault's copy describes an older index; unlocking is when to fix that
+    refreshDocs(dir) // an older vault's copies may be stale or missing; unlocking is when to fix that
     return index
   }
 
+  const docBytes = async (name) => {
+    if (name === DOC_FILE) return new TextEncoder().encode(recoveryDoc())
+    const res = await fetch(`/static/vault/${name}`)
+    if (!res.ok) throw new Error(`could not fetch “${name}”`)
+    return new Uint8Array(await res.arrayBuffer())
+  }
+
+  const sameBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
+
   // Best effort: a stale doc on a read-only medium is no reason to refuse to open the vault.
-  const refreshDoc = async (dir) => {
-    try {
-      const want = recoveryDoc()
-      const have = new TextDecoder().decode(await getBytes(dir, DOC_FILE))
-      if (have === want) return
-      await putBytes(dir, DOC_FILE, new TextEncoder().encode(want), { overwrite: true })
-    } catch {}
+  const refreshDocs = async (dir) => {
+    for (const name of [DOC_FILE, ...SCRIPTS]) {
+      try {
+        const want = await docBytes(name)
+        const have = await getBytes(dir, name).catch(() => null)
+        if (have && sameBytes(have, want)) continue
+        await putBytes(dir, name, want, { overwrite: true })
+      } catch {}
+    }
   }
 
   // Rewrites only the key file, so the files themselves are untouched.
@@ -532,71 +545,57 @@ const Vault = (() => {
 
 The files in this folder are encrypted with [age](https://age-encryption.org), a small,
 documented format with independent implementations in Go and Rust. You do not need
-SimpleDrive, or any code from it, to get your files back — only the \`age\` command and
-the password (or the recovery code printed when this vault was made).
+SimpleDrive to get your files back — only the \`age\` command and the password (or the
+recovery code printed when this vault was made).
 
-Keep this file with the folder. Everything below can be run from a terminal on macOS,
-Linux or Windows.
+Keep this file, and the two scripts beside it, with the folder.
 
-## 1. Install age
+## The quick way: run the script
+
+The scripts ask for your password and decrypt everything, folders and filenames included,
+into a new folder on your Desktop. Nothing in this folder is changed.
+
+**1. Install age** (once):
 
     brew install age                   # macOS
     sudo apt install age               # Debian/Ubuntu
     winget install FiloSottile.age     # Windows
 
-## 2. Unwrap the vault key
+**2. Run the script for your system:**
 
-Open a terminal in this folder (Terminal on macOS/Linux, PowerShell on Windows) and run:
+- **macOS or Linux:** open a terminal in this folder and run \`bash ${SCRIPTS[0]}\`
+- **Windows:** right-click \`${SCRIPTS[1]}\` and choose **Run with PowerShell**, or run
+  \`powershell -ExecutionPolicy Bypass -File ${SCRIPTS[1]}\` in this folder
+
+If the password is lost, enter the recovery code when the script asks for it. To write
+somewhere other than the Desktop, pass a new folder name: \`bash ${SCRIPTS[0]} ~/restored\`.
+
+## By hand
+
+Everything the scripts do can be done with \`age\` alone. Run these in a terminal opened in
+this folder. They write with \`-o\` rather than \`>\`, because PowerShell re-encodes what it
+redirects, which would corrupt any file that isn't plain text.
+
+Unwrap the vault key. It prompts for the password; to use the recovery code instead, use
+\`${RECOVERY_FILE}\` in place of \`${KEY_FILE}\` — both hold the same key:
 
     age -d -o vault.key ${KEY_FILE}
 
-It will prompt for your password. If you have lost the password but kept the recovery
-code, use that instead — both files hold the same key:
-
-    age -d -o vault.key ${RECOVERY_FILE}
-
-Delete \`vault.key\` when you are finished.
-
-Every command here writes with \`-o\` rather than \`>\`, because PowerShell re-encodes what
-it redirects, which would corrupt any file that isn't plain text.
-
-## 3. Read the index
+Read the index, which maps each blob name in this folder to its real filename and the
+folder it belongs to (\`"/"\` is the vault's top level). Folders exist only in this index;
+every file sits directly in this one folder, so that folder names are encrypted too.
 
     age -d -i vault.key ${INDEX_FILE}
-
-This prints JSON mapping each blob name in this folder to its real filename and the
-folder it belongs to. \`"dir"\` is a path inside the vault; \`"/"\` is the vault's top level.
 
     {"v":2,
      "files":{"9f2c...":{"name":"2023-return.pdf","dir":"/Taxes","size":81234}},
      "dirs":{"/Taxes":{}}}
 
-Folders exist only in this index — every file sits directly in this one folder, so that
-folder names are encrypted too.
-
-## 4. Decrypt one file
+Decrypt a file:
 
     age -d -i vault.key -o 2023-return.pdf 9f2c...
 
-## 5. Decrypt everything, keeping the folders
-
-macOS or Linux, with \`jq\` installed:
-
-    age -d -i vault.key ${INDEX_FILE} |
-      jq -r '.files | to_entries[] | "\\(.key)\\t\\(.value.dir)\\t\\(.value.name)"' |
-      while IFS=$'\\t' read -r id dir name; do
-        mkdir -p "recovered$dir"
-        age -d -i vault.key -o "recovered$dir/$name" "$id"
-      done
-
-Windows PowerShell, no extra tools needed:
-
-    $index = age -d -i vault.key ${INDEX_FILE} | ConvertFrom-Json
-    foreach ($f in $index.files.PSObject.Properties) {
-      $dir = "recovered" + $f.Value.dir.TrimEnd("/")
-      New-Item -ItemType Directory -Force -Path $dir | Out-Null
-      age -d -i vault.key -o "$dir/$($f.Value.name)" $f.Name
-    }
+Delete \`vault.key\` when you are finished.
 
 ## If the index is lost
 
