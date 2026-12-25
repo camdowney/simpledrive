@@ -223,8 +223,8 @@ For a vault made before this script existed, click "Open script" in its bar to a
 it. On Windows, use `recover.ps1`.
 
 **Browser unlock:** To open a vault only with the script, click "Turn off browser unlock"
-on its lock screen, or in the "More" menu of a backup vault. SimpleDrive then never asks
-for its password. You can turn it back on at any time, without the password.
+in its "More" menu (unlock a regular vault first). SimpleDrive then never asks for its
+password. You can turn it back on at any time, without the password.
 
 The vault keeps its previous list of file names as `index.previous.age`, and the
 script falls back to it if `index.age` is damaged. `RECOVERY.md` in each vault
@@ -254,6 +254,10 @@ to preview or download them. Decryption happens in your browser.
 **Passcode:** There is no reset, so download the recovery key and keep it somewhere
 safe. Changing the passcode re-encrypts only `backup-vault.key.age`; older copies
 of that file still open with the old passcode.
+
+**Creating one in a terminal:** To keep the passcode out of the browser entirely, choose
+"Create in a terminal instead" and run the command it shows on a synced computer. Browser
+unlock starts off for that vault.
 
 **Large files:** Downloads are decrypted as they stream, which needs HTTPS or
 `localhost`. Over plain HTTP, downloads are limited to 512 MB.

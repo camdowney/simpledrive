@@ -32,13 +32,12 @@ const lockBackupVault = (message) => {
   if (message) toast(message)
 }
 
-const unlockModeLabel = () => `Turn ${state.unlockOff ? "on" : "off"} browser unlock`
-
 const toggleBrowserUnlock = async (root) => {
   const on = state.unlockOff
   try {
     await api("POST", "/api/vault/browser-unlock", { path: root, on })
     if (!on && BackupVault.isOpen(root)) lockBackupVault()
+    if (!on && vaultUnlocked()) lockVault()
     noteFilesChanged()
     await navigate(state.currentPath, { pushHash: false })
   } catch (e) {
@@ -68,7 +67,8 @@ const renderBackupBar = () => {
   // Both ask for the passcode, which is what turning browser unlock off is meant to prevent.
   for (const id of ["backup-passcode-btn", "backup-recovery-btn"])
     document.getElementById(id).classList.toggle("hidden", state.unlockOff)
-  document.getElementById("backup-unlock-mode-btn").textContent = unlockModeLabel()
+  document.getElementById("backup-unlock-mode-btn").textContent =
+    `Turn ${state.unlockOff ? "on" : "off"} browser unlock`
 
   const own = unlocked && BackupVault.recipient()
   const note = document.getElementById("backup-note")
@@ -168,6 +168,62 @@ const takeNewPasscode = () => {
   return passcode
 }
 
+const VAULT_POLL_MS = 2000
+
+const shellQuote = (s) => `'${s.replace(/'/g, `'\\''`)}'`
+
+// The key only ever goes through pipes, and a run that failed halfway can simply be repeated.
+const terminalCreateCommand = (name) => {
+  const enter = name ? `mkdir -p ./${shellQuote(name)} && cd ./${shellQuote(name)} && ` : ""
+  return (
+    `(${enter}[ ! -e backup-vault.key.age ] && [ ! -e backup-vault.pub ] && ` +
+    `k=$(age-keygen) && touch .browser-unlock-off && ` +
+    `printf '%s\\n' "$k" | age -p -o backup-vault.key.age && ` +
+    `printf '%s\\n' "$k" | age-keygen -y > backup-vault.pub)`
+  )
+}
+
+// name is empty when the open folder itself becomes the vault.
+const showTerminalCreate = (here, name) => {
+  const dir = name ? joinPath(here, name) : here
+  const where = here === "/" ? "your Drive folder" : `“${esc(here.slice(1))}” in your Drive folder`
+  const close = showExtraModal({
+    title: "Create in a terminal",
+    extraHtml: `
+      <p class="modal-note">
+        On a synced computer, open a terminal in ${where} and run:
+      </p>
+      ${copyBoxHtml("terminal-cmd", terminalCreateCommand(name))}
+      <p class="modal-note">
+        Enter a passcode of 16 characters or more. Needs age: <code>sudo apt install age</code>
+      </p>
+      <p class="modal-note" id="terminal-wait">Waiting for the vault to sync…</p>`,
+    okLabel: "Close",
+    closeOnly: true,
+    onOk: () => close(),
+  })
+  wireCopyBoxes()
+  const waiting = document.getElementById("terminal-wait")
+  const check = async () => {
+    if (!waiting.isConnected) return
+    try {
+      const data = await api("GET", `/api/files?path=${encodeURIComponent(dir)}`)
+      if (data?.backupVault === dir && data.publicKey) {
+        await api("POST", "/api/vault/script", { path: dir })
+        noteFilesChanged()
+        if (!waiting.isConnected) return
+        close()
+        await navigate(dir)
+        return toast("Backup vault created")
+      }
+    } catch {
+      // Not there until the sync brings it.
+    }
+    setTimeout(check, VAULT_POLL_MS)
+  }
+  check()
+}
+
 const showBackupVaultCreate = () => {
   const here = state.currentPath
   const inFolder = here !== "/"
@@ -187,6 +243,8 @@ const showBackupVaultCreate = () => {
           : ""
       }
       ${newPasscodeHtml}
+      <button type="button" class="btn btn-secondary ${state.share ? "hidden" : ""}"
+              id="backup-terminal">Create in a terminal instead</button>
       <p class="modal-note">
         The passcode can't be reset.
       </p>`,
@@ -223,6 +281,15 @@ const showBackupVaultCreate = () => {
     },
   })
   wireNewPasscode()
+  document.getElementById("backup-terminal").addEventListener("click", () => {
+    const useHere = !!document.getElementById("backup-here")?.checked
+    const name = document.getElementById("backup-name").value.trim()
+    if (!useHere && (!name || name.includes("/"))) return showBackupError("Enter a folder name.")
+    if (!useHere && state.allEntries.some((e) => e.name === name))
+      return showBackupError("That name is already taken.")
+    close()
+    showTerminalCreate(here, useHere ? "" : name)
+  })
   document.getElementById("backup-here")?.addEventListener("change", (e) => {
     document.getElementById("backup-name").disabled = e.target.checked
   })
@@ -653,11 +720,14 @@ const wireBackupVault = () => {
   on("backup-unlock-mode-btn", () => toggleBrowserUnlock(state.backup.root))
   on("backup-script-btn", () => showVaultScript(state.backup.root))
   on("vault-script-btn", () => showVaultScript(state.vaultRoot))
-  const more = document.getElementById("backup-more")
-  on("backup-more-btn", (e) => {
-    e.stopPropagation()
-    closePopovers(more)
-    more.classList.toggle("open")
-  })
-  document.addEventListener("click", () => more.classList.remove("open"))
+  on("vault-unlock-off-btn", () => toggleBrowserUnlock(state.vaultRoot))
+  for (const id of ["vault-more", "backup-more"]) {
+    const more = document.getElementById(id)
+    on(`${id}-btn`, (e) => {
+      e.stopPropagation()
+      closePopovers(more)
+      more.classList.toggle("open")
+    })
+    document.addEventListener("click", () => more.classList.remove("open"))
+  }
 }

@@ -4526,11 +4526,11 @@ ul.tui-colorpicker-clearfix li {
   overflow-wrap: anywhere;
 }
 
-.backup-more-wrap {
+.vault-more-wrap {
   position: relative;
 }
 
-.backup-more {
+.vault-more {
   right: 0;
   min-width: 180px;
 }
@@ -4550,6 +4550,14 @@ ul.tui-colorpicker-clearfix li {
 
 #backup-suggest {
   margin-bottom: 10px;
+}
+
+#backup-terminal {
+  margin-bottom: 10px;
+}
+
+#backup-error:not(.hidden) + #backup-terminal {
+  margin-top: 10px;
 }
 
 .backup-last-note {

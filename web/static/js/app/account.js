@@ -109,15 +109,15 @@ const renderVaultLocked = (container) => {
     </form>
     <p class="vault-error hidden" id="vault-error"></p>
     <button type="button" class="btn btn-ghost" id="vault-locked-script">Open without SimpleDrive</button>
-    <button type="button" class="btn btn-ghost" id="vault-unlock-mode">${unlockModeLabel()}</button>`
+    <button type="button" class="btn btn-ghost" id="vault-unlock-on">Turn on browser unlock</button>`
   container.replaceChildren(panel)
 
   const script = panel.querySelector("#vault-locked-script")
   script.classList.toggle("hidden", !!state.share)
   script.addEventListener("click", () => showVaultScript(state.vaultRoot))
-  const mode = panel.querySelector("#vault-unlock-mode")
-  mode.classList.toggle("hidden", !!state.share)
-  mode.addEventListener("click", () => toggleBrowserUnlock(state.vaultRoot))
+  const unlockOn = panel.querySelector("#vault-unlock-on")
+  unlockOn.classList.toggle("hidden", !state.unlockOff || !!state.share)
+  unlockOn.addEventListener("click", () => toggleBrowserUnlock(state.vaultRoot))
   const input = panel.querySelector("#vault-pass")
   const err = panel.querySelector("#vault-error")
   // Someone who just locked a vault on a phone wants the keyboard gone, not thrown straight back.

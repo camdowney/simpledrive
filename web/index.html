@@ -974,13 +974,17 @@
                 </svg>
                 Unlocked
               </span>
-              <button
-                class="btn btn-ghost vault-bar-push"
-                id="vault-script-btn"
-                title="Open this vault without SimpleDrive"
-              >
-                Open script
-              </button>
+              <span class="vault-more-wrap vault-bar-push" id="vault-more-wrap">
+                <button class="btn btn-ghost" id="vault-more-btn" aria-controls="vault-more">
+                  More
+                </button>
+                <span class="vault-more popover" id="vault-more">
+                  <button class="popover-item" id="vault-script-btn">Open script</button>
+                  <button class="popover-item" id="vault-unlock-off-btn">
+                    Turn off browser unlock
+                  </button>
+                </span>
+              </span>
               <button class="btn btn-secondary" id="vault-lock-btn" title="Lock this vault">
                 <svg class="btn-icon" aria-hidden="true">
                   <use href="#icon-lock" />
@@ -995,11 +999,11 @@
                 </svg>
                 <span>Backup vault · <span id="backup-state">Locked</span></span>
               </span>
-              <span class="backup-more-wrap vault-bar-push">
+              <span class="vault-more-wrap vault-bar-push">
                 <button class="btn btn-ghost" id="backup-more-btn" aria-controls="backup-more">
                   More
                 </button>
-                <span class="backup-more popover" id="backup-more">
+                <span class="vault-more popover" id="backup-more">
                   <button class="popover-item" id="backup-key-btn">Public key</button>
                   <button class="popover-item" id="backup-script-btn">Open script</button>
                   <button class="popover-item" id="backup-passcode-btn">Change passcode</button>

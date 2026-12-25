@@ -194,6 +194,7 @@ const updateNewMenu = () => {
 
 const updateVaultToggle = () => {
   document.getElementById("vault-bar").classList.toggle("hidden", !vaultUnlocked())
+  document.getElementById("vault-more-wrap").classList.toggle("hidden", !!state.share)
   // Search runs on the server, which sees a vault as a folder of ciphertext under random ids.
   const search = document.getElementById("search-btn")
   search.disabled = state.inVault
