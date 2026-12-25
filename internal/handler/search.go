@@ -51,7 +51,7 @@ func (s *server) searchHandler(w http.ResponseWriter, r *http.Request) {
 	if res.isS3() {
 		truncated, err = s.searchS3(ctx, res, base, q, hidden, &hits)
 	} else {
-		truncated, err = searchLocal(ctx, res.abs, base, q, hidden, &hits, s.uploadsDir())
+		truncated, err = searchLocal(ctx, res.abs, base, q, hidden, &hits, s.uploadsDir(), s.hiddenInBackupVault)
 		// Buckets hang off the root and live in no directory, so the walk can't reach them.
 		if err == nil && !truncated && res.abs == s.cfg.RootDir {
 			truncated, err = s.searchMounts(ctx, q, hidden, &hits)
@@ -87,7 +87,7 @@ func sortHits(hits []searchHit) {
 	})
 }
 
-func searchLocal(ctx context.Context, abs, base, q string, hidden bool, hits *[]searchHit, skip string) (bool, error) {
+func searchLocal(ctx context.Context, abs, base, q string, hidden bool, hits *[]searchHit, skip string, omit func(string) bool) (bool, error) {
 	truncated := false
 	err := filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -111,6 +111,9 @@ func searchLocal(ctx context.Context, abs, base, q string, hidden bool, hits *[]
 		}
 		// A vault holds ciphertext under random ids, so only the folder itself is searchable.
 		sealed := d.IsDir() && isVaultDir(p)
+		if !d.IsDir() && omit(p) {
+			return nil
+		}
 		if !strings.Contains(strings.ToLower(name), q) {
 			if sealed {
 				return fs.SkipDir

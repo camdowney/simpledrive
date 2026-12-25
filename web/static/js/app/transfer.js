@@ -234,6 +234,13 @@ const uploadFiles = async (upload, path) => {
   // The destination decides, not the open folder: the picker can land these in a vault from outside.
   if (Vault.covers(path) || (state.inVault && path === state.currentPath))
     return uploadToVault(upload, path)
+  let backup
+  try {
+    backup = await backupVaultAt(path)
+  } catch (e) {
+    return toast(e.message, true)
+  }
+  if (backup) return uploadToBackup(upload, path, backup)
   const total = files.length
   const progressEl = document.getElementById("upload-progress")
   const titleEl = document.getElementById("upload-progress-title")

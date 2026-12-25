@@ -113,6 +113,13 @@ func (s *server) uploadChunkHandler(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, "bad name", http.StatusBadRequest)
 		return
 	}
+	inBackup := s.backupRoot(destDir) != ""
+	if inBackup {
+		if err := checkBackupName(name); err != nil {
+			jsonErr(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	offset, convErr := strconv.ParseInt(q.Get("offset"), 10, 64)
 	if convErr != nil || offset < 0 {
 		jsonErr(w, "bad offset", http.StatusBadRequest)
@@ -144,7 +151,15 @@ func (s *server) uploadChunkHandler(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, "write error", http.StatusInternalServerError)
 		return
 	}
-	written, copyErr := io.Copy(f, http.MaxBytesReader(w, r.Body, maxChunkBytes))
+	var src io.Reader = http.MaxBytesReader(w, r.Body, maxChunkBytes)
+	if inBackup && offset == 0 {
+		if src, err = sealedOnly(name, src); err != nil {
+			f.Close()
+			jsonErr(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	written, copyErr := io.Copy(f, src)
 	closeErr := f.Close()
 	if copyErr != nil || closeErr != nil {
 		// Truncate back to what was whole, so the next attempt resumes from a known-good offset.

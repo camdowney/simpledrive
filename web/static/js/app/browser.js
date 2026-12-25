@@ -151,6 +151,7 @@ const applyListing = (path, data, { pushHash = true, keepSelection = false } = {
   state.inVault = data.inVault === true
   // Only the vault's own folder is a real directory; a subfolder's listing carries its root along.
   state.vaultRoot = state.inVault ? data.vaultRoot || path : null
+  state.backup = data.backupVault ? { root: data.backupVault, publicKey: data.publicKey } : null
   // Decrypted bytes must not outlive the vault they came from.
   if (!vaultUnlocked()) releaseVaultBlobs()
   // A locked vault's real listing is ciphertext under random ids; the unlock panel stands in.
@@ -180,8 +181,14 @@ const updateNewMenu = () => {
   btn.title = btn.disabled ? "Buckets can only be connected in the top-level folder" : ""
   // A vault's own folder is the only real directory it has; there is nowhere to seal a second one.
   const vault = document.getElementById("new-vault-btn")
-  vault.disabled = state.inVault
+  vault.disabled = state.inVault || !!state.backup
   vault.title = vault.disabled ? "A vault can't hold another vault" : ""
+  const backup = document.getElementById("new-backup-btn")
+  backup.disabled = vault.disabled || state.inMount || atOrInTrash(state.currentPath)
+  backup.title = vault.title
+  // A new file starts empty and is written by the server, which only takes encrypted ones here.
+  for (const id of ["new-md-btn", "new-other-btn"])
+    document.getElementById(id).disabled = !!state.backup
 }
 
 const updateVaultToggle = () => {
@@ -303,9 +310,11 @@ const loadFolderPrefs = () => {
 const renderFiles = () => {
   // Grabbed first: rendering replaces the container's children, which detaches the bar with them.
   const bar = document.getElementById("vault-bar")
+  const backupBar = document.getElementById("backup-bar")
   renderFilesContent()
   bar.classList.toggle("vault-bar-grid", state.viewMode === "grid")
-  document.getElementById("files-container").prepend(bar)
+  document.getElementById("files-container").prepend(bar, backupBar)
+  renderBackupBar()
 }
 
 const renderFilesContent = () => {
@@ -401,6 +410,7 @@ const listItemHtml = (entry) => {
   return `
     <span class="file-media">${entryMediaHtml(entry)}</span>
     <span class="file-name">${esc(displayName(entry))}</span>
+    ${state.backup && !entry.isDir && !isSealed(entry) ? `<span class="file-plain">Not encrypted</span>` : ""}
     ${entryTagsHtml(entry)}
     <span class="file-meta${audio ? " file-meta-audio" : ""}">
       ${dur}
@@ -690,7 +700,11 @@ const updateSelectionUI = () => {
   // A vault's blobs are only ever rewritten in place, so there is no copy of one to make.
   dis("options-copy-btn", n === 0 || trash || state.inVault)
   // A vault download is handed over from memory, one decrypted file at a time — no server zip.
-  dis("options-download-btn", state.inVault && !(single && !selected[0].isDir))
+  dis(
+    "options-download-btn",
+    (state.inVault && !(single && !selected[0].isDir)) ||
+      (backupUnlocked() && selected.some((e) => e.isDir))
+  )
 
   const tool = selectionTool(selected)
   document.getElementById("options-tool-btn").classList.toggle("hidden", !tool)
@@ -746,6 +760,7 @@ const openEntry = async (entry) => {
     navigate(newPath)
     return
   }
+  if (state.backup && isSealed(entry)) return openBackupEntry(entry)
   const rel = relPath(entry.name)
   // A vault's PDF has to be handed over as decrypted bytes, since the URL would serve ciphertext.
   if (fileType(entry.name) === "pdf" && !EMBEDS_PDF && state.inVault) {
@@ -757,10 +772,23 @@ const openEntry = async (entry) => {
   openLoneFile(rel, entry.name)
 }
 
+// Files crossing into a backup vault are encrypted on the way; true once that has been handled.
+const sealedByBackup = async (entries, destDir, opts) => {
+  try {
+    const vault = await backupVaultAt(destDir)
+    if (!vault || vault.root === state.backup?.root) return false
+    await importToBackup(entries, destDir, vault, opts)
+  } catch (e) {
+    toast(e.message, true)
+  }
+  return true
+}
+
 const moveEntriesToDir = async (entries, destDir) => {
   const cleanDest = "/" + destDir.replace(/^\/+|\/+$/g, "")
   if (state.inVault) return moveWithinVault(entries, cleanDest)
   if (Vault.covers(cleanDest)) return importToVault(entries, cleanDest, { move: true })
+  if (await sealedByBackup(entries, cleanDest, { move: true })) return
   let moved = 0
   for (const entry of entries) {
     const from = relPath(entry.name)
@@ -812,6 +840,7 @@ const moveWithinVault = async (entries, destDir) => {
 const copyEntriesToDir = async (entries, destDir) => {
   const cleanDest = "/" + destDir.replace(/^\/+|\/+$/g, "")
   if (Vault.covers(cleanDest)) return importToVault(entries, cleanDest, { move: false })
+  if (await sealedByBackup(entries, cleanDest, { move: false })) return
   let copied = 0
   for (const entry of entries) {
     const from = entryPath(entry)

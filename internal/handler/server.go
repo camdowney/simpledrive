@@ -108,6 +108,10 @@ func New(cfg *config.Config, webFS embed.FS) http.Handler {
 	s.mux.HandleFunc("/api/tags", s.requireAuth(s.tagsHandler))
 	s.mux.HandleFunc("/api/mounts", s.requireAuth(s.mountsHandler))
 	s.mux.HandleFunc("/api/shares", s.requireAuth(s.sharesHandler))
+	// Owner-only: a link's holder must not re-key a vault or plant a script in one.
+	s.mux.HandleFunc("/api/vault/backup/create", s.requireAuth(post(s.backupVaultCreateHandler)))
+	s.mux.HandleFunc("/api/vault/backup/passcode", s.requireAuth(post(s.backupVaultPasscodeHandler)))
+	s.mux.HandleFunc("/api/vault/script", s.requireAuth(s.vaultScriptHandler))
 	// Owner-only: how full the drive is, and what is filling it, is nothing a link speaks for.
 	s.mux.HandleFunc("/api/usage", s.requireAuth(get(s.usageHandler)))
 	s.mux.HandleFunc("/api/usage/breakdown", s.requireAuth(get(s.breakdownHandler)))

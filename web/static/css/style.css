@@ -4486,6 +4486,77 @@ ul.tui-colorpicker-clearfix li {
   color: var(--text);
 }
 
+/* Takes up the slack, so everything after it sits at the bar's far end. */
+.vault-bar-push {
+  margin-left: auto;
+}
+
+#backup-bar {
+  flex-wrap: wrap;
+}
+
+.backup-note {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+.backup-more-wrap {
+  position: relative;
+}
+
+.backup-more {
+  right: 0;
+  min-width: 180px;
+}
+
+.backup-text {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 16px;
+  overflow: auto;
+  color: #ddd;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#backup-suggest {
+  margin-bottom: 10px;
+}
+
+.backup-last-note {
+  margin-top: 12px;
+}
+
+.file-plain {
+  flex-shrink: 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.copy-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--accent-subtle-border);
+  border-radius: var(--radius-md);
+  background: var(--accent-subtle);
+}
+
+.copy-box code {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
 .vault-locked {
   display: flex;
   flex-direction: column;

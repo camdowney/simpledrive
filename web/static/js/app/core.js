@@ -52,6 +52,7 @@ const state = {
   inMount: false, // current folder lives in a connected bucket
   inVault: false, // current folder is an encrypted vault, or a folder inside one
   vaultRoot: null, // path of that vault's own folder — the only part of it the server knows
+  backup: null, // { root, publicKey } of the backup vault the current folder is in
   pendingVaultPath: null, // deep link into a locked vault, reopened once it unlocks
   share: null, // { root, name, mode } when this page was opened through a share link
   selected: new Set(),
@@ -167,6 +168,7 @@ const noteOffline = () => {
 const EXT_ICON = {
   folder: "📁",
   vault: "🔒",
+  backup: "🔐",
   trash: "🗑️",
   mount: "🪣",
   image: "🖼️",
@@ -217,10 +219,12 @@ const fileIcon = (entry) => {
   if (entry.isTrash) return EXT_ICON.trash
   if (entry.isMount) return EXT_ICON.mount
   if (entry.isVault) return EXT_ICON.vault
+  if (entry.isBackupVault) return EXT_ICON.backup
   if (entry.isDir) return EXT_ICON.folder
-  const type = fileType(entry.name)
+  const name = state.backup ? openedName(entry.name) : entry.name
+  const type = fileType(name)
   if (type !== "text") return EXT_ICON[type]
-  if (CODE_EXTS.includes(extOf(entry.name))) return EXT_ICON.code
+  if (CODE_EXTS.includes(extOf(name))) return EXT_ICON.code
   return EXT_ICON.text
 }
 

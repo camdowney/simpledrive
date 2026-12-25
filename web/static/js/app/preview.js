@@ -204,6 +204,8 @@ const openPreview = async (path, name, type, { replace = false, paging = false }
     if (!resume) loadSong(path, name, url, { paging })
   } else if (type === "pdf") {
     body.innerHTML = `<iframe src="${esc(url)}" title="${esc(name)}"></iframe>`
+  } else if (type === "sealed") {
+    body.innerHTML = "" // openBackupEntry fills this in once it has decrypted something
   } else {
     const note = tooBigToEdit(name) ? "File too large for text editor" : "No preview available"
     body.innerHTML = `<div class="preview-none">${esc(note)}</div>`

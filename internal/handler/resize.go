@@ -405,6 +405,10 @@ func (s *server) localEditTarget(r *http.Request, rel string, allowed map[string
 	if !allowed[strings.ToLower(filepath.Ext(res.abs))] {
 		return "", &editError{"unsupported file type", http.StatusUnsupportedMediaType}
 	}
+	// The edited copy would land beside it as a plain file.
+	if s.backupRoot(filepath.Dir(res.abs)) != "" {
+		return "", &editError{errPlainInVault.Error(), http.StatusBadRequest}
+	}
 	return res.abs, nil
 }
 

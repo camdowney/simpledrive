@@ -3,8 +3,9 @@
 //   vault.key.age        the vault's age identity, encrypted under the user's passphrase
 //   vault.recovery.age   the same identity, encrypted under a printed recovery code
 //   index.age            blob id -> real filename and folder, encrypted to the identity
+//   index.previous.age   the index as it was before the last change, kept by the server
 //   RECOVERY.md          plaintext instructions, so a backup explains itself
-//   recover.sh/.ps1      scripts that decrypt the whole vault with the age command
+//   open-vault.sh        opens the vault with the age command alone; recover.ps1 is for Windows
 //   <32 hex chars>       one file, encrypted to the identity
 //
 // The passphrase guards the key file alone; everything else is encrypted to the identity's
@@ -14,13 +15,23 @@ const Vault = (() => {
   const RECOVERY_FILE = "vault.recovery.age"
   const INDEX_FILE = "index.age"
   const DOC_FILE = "RECOVERY.md"
-  const SCRIPTS = ["recover.sh", "recover.ps1"]
+  const OPEN_SCRIPT = "open-vault.sh"
+  const WINDOWS_SCRIPT = "recover.ps1"
 
   // Files that are vault machinery rather than user content, and so never appear in the listing.
-  const RESERVED = new Set([KEY_FILE, RECOVERY_FILE, INDEX_FILE, DOC_FILE, ...SCRIPTS])
+  const RESERVED = new Set([
+    KEY_FILE,
+    RECOVERY_FILE,
+    INDEX_FILE,
+    "index.previous.age",
+    DOC_FILE,
+    OPEN_SCRIPT,
+    WINDOWS_SCRIPT,
+    "recover.sh",
+  ])
 
   // Unlocked state. Held only here, never in localStorage, and dropped on lock or reload.
-  let open = null // { path, identity, recipient, index, idleTimer }
+  let open = null // { path, identity, recipient, index, onDisk, idleTimer }
 
   // Auto-lock after inactivity, so an unattended tab does not leave the vault readable.
   const IDLE_MS = 15 * 60 * 1000
@@ -82,11 +93,16 @@ const Vault = (() => {
 
   // no-store: index.age and a rewritten blob keep their URL, so a cached copy undoes the change.
   const getBytes = async (dir, name) => {
-    const res = await fetch(`/api/files/download?path=${encodeURIComponent(filePath(dir, name))}`, {
-      cache: "no-store",
-    })
-    if (!res.ok) throw new Error(`could not read “${name}”`)
-    return new Uint8Array(await res.arrayBuffer())
+    try {
+      const url = `/api/files/download?path=${encodeURIComponent(filePath(dir, name))}`
+      const res = await fetch(url, { cache: "no-store" })
+      if (res.ok) return new Uint8Array(await res.arrayBuffer())
+      if (res.status === 404)
+        throw Object.assign(new Error(`“${name}” is missing`), { missing: true })
+    } catch (e) {
+      if (e.missing) throw e
+    }
+    throw new Error(`Could not read “${name}”. Check your connection and try again.`)
   }
 
   // Blobs are written once under a fresh id; only index.age is ever replaced in place.
@@ -243,21 +259,60 @@ const Vault = (() => {
     return index
   }
 
+  const INDEX_HELP =
+    "Nothing can be changed until it is restored. Your files are still there: open-vault.sh can " +
+    "open them, using the previous list (index.previous.age) if there is one."
+
+  // Only create() may start from an empty index: guessing "empty" here would erase every name.
   const readIndex = async (dir, identity) => {
-    let text
+    let bytes
     try {
-      text = await decWithIdentity(identity, await getBytes(dir, INDEX_FILE), "text")
-    } catch {
-      // A vault with no index yet is empty, not broken; a corrupt one must not erase itself.
-      return emptyIndex()
+      bytes = await getBytes(dir, INDEX_FILE)
+    } catch (e) {
+      if (!e.missing) throw e
+      throw new Error(`This vault's list of file names (index.age) is missing. ${INDEX_HELP}`)
     }
-    const parsed = JSON.parse(text)
-    return parsed && parsed.files ? upgrade(parsed) : emptyIndex()
+    const onDisk = bytes.slice()
+    try {
+      const parsed = JSON.parse(await decWithIdentity(identity, bytes, "text"))
+      if (!parsed.files || typeof parsed.files !== "object") throw new Error("not an index")
+      return { index: upgrade(parsed), onDisk }
+    } catch {
+      throw new Error(`This vault's list of file names (index.age) is damaged. ${INDEX_HELP}`)
+    }
   }
 
-  const writeIndex = async () => {
-    const bytes = await encToRecipient(open.recipient, JSON.stringify(open.index))
-    await putBytes(open.path, INDEX_FILE, bytes, { overwrite: true })
+  // The disk must still hold what this tab last read or sent, or saving would drop someone's names.
+  const checkIndexOnDisk = async (session) => {
+    let now = null
+    try {
+      now = await getBytes(session.path, INDEX_FILE)
+    } catch (e) {
+      if (!e.missing) throw e
+    }
+    if (now && session.onDisk.some((known) => sameBytes(known, now))) return now
+    throw new Error(
+      now
+        ? "This vault was changed somewhere else. Lock it and unlock it again to continue."
+        : "This vault's list of file names (index.age) has gone missing, so nothing was changed."
+    )
+  }
+
+  // One at a time: two overlapping saves could land out of order and drop the later one's names.
+  let saving = Promise.resolve()
+  const writeIndex = () => {
+    const session = open
+    const save = async () => {
+      const now = await checkIndexOnDisk(session)
+      const bytes = await encToRecipient(session.recipient, JSON.stringify(session.index))
+      // A save whose reply is lost may still have landed, so both versions count as known.
+      session.onDisk = [now, bytes]
+      await putBytes(session.path, INDEX_FILE, bytes, { overwrite: true })
+      session.onDisk = [bytes]
+    }
+    const done = whileBusy(saving.then(save))
+    saving = done.catch(() => {})
+    return done
   }
 
   // ── Lifecycle ───────────────────────────────────────────────────────────────
@@ -270,10 +325,11 @@ const Vault = (() => {
 
     await putBytes(dir, KEY_FILE, await encToPassphrase(passphrase, identity))
     await putBytes(dir, RECOVERY_FILE, await encToPassphrase(recoveryCode, identity))
-    await putBytes(dir, INDEX_FILE, await encToRecipient(recipient, JSON.stringify(emptyIndex())))
-    await refreshDocs(dir)
+    const bytes = await encToRecipient(recipient, JSON.stringify(emptyIndex()))
+    await putBytes(dir, INDEX_FILE, bytes)
+    await writeDocs(dir, [DOC_FILE, OPEN_SCRIPT, WINDOWS_SCRIPT])
 
-    open = { path: dir, identity, recipient, index: emptyIndex(), idleTimer: null }
+    open = { path: dir, identity, recipient, index: emptyIndex(), onDisk: [bytes], idleTimer: null }
     bump()
     return recoveryCode
   }
@@ -282,8 +338,12 @@ const Vault = (() => {
   const unlock = async (dir, secret) => {
     let identity = null
     for (const name of [KEY_FILE, RECOVERY_FILE]) {
+      const bytes = await getBytes(dir, name).catch((e) => {
+        if (!e.missing) throw e
+      })
+      if (!bytes) continue
       try {
-        identity = await decWithPassphrase(secret, await getBytes(dir, name), "text")
+        identity = await decWithPassphrase(secret, bytes, "text")
         break
       } catch {
         // Wrong secret for this file; try the other before calling it a failure.
@@ -291,10 +351,10 @@ const Vault = (() => {
     }
     if (!identity) throw new Error("Wrong password.")
     const recipient = await age.identityToRecipient(identity)
-    const index = await readIndex(dir, identity)
-    open = { path: dir, identity, recipient, index, idleTimer: null }
+    const { index, onDisk } = await readIndex(dir, identity)
+    open = { path: dir, identity, recipient, index, onDisk: [onDisk], idleTimer: null }
     bump()
-    refreshDocs(dir) // an older vault's copies may be stale or missing; unlocking is when to fix that
+    refreshDocs(dir)
     return index
   }
 
@@ -308,8 +368,8 @@ const Vault = (() => {
   const sameBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
 
   // Best effort: a stale doc on a read-only medium is no reason to refuse to open the vault.
-  const refreshDocs = async (dir) => {
-    for (const name of [DOC_FILE, ...SCRIPTS]) {
+  const writeDocs = async (dir, names) => {
+    for (const name of names) {
       try {
         const want = await docBytes(name)
         const have = await getBytes(dir, name).catch(() => null)
@@ -317,6 +377,12 @@ const Vault = (() => {
         await putBytes(dir, name, want, { overwrite: true })
       } catch {}
     }
+  }
+
+  // The doc describes open-vault.sh, so a vault still on recover.sh keeps the doc that matches it.
+  const refreshDocs = async (dir) => {
+    const hasScript = await getBytes(dir, OPEN_SCRIPT).catch(() => null)
+    await writeDocs(dir, hasScript ? [DOC_FILE, WINDOWS_SCRIPT] : [WINDOWS_SCRIPT])
   }
 
   // Rewrites only the key file, so the files themselves are untouched.
@@ -552,23 +618,17 @@ Keep this file, and the two scripts beside it, with the folder.
 
 ## The quick way: run the script
 
-The scripts ask for your password and decrypt everything, folders and filenames included,
-into a new folder on your Desktop. Nothing in this folder is changed.
+The scripts ask for your password and put decrypted copies, with their real names and
+folders, in a new folder. Nothing in this folder is changed.
 
-**1. Install age** (once):
+- **Linux or macOS:** open a terminal in this folder and run \`bash ${OPEN_SCRIPT}\`. It lists
+  the files, opens all of them or only the ones matching a name, and offers to delete the
+  opened copies afterwards. It installs \`age\` if you don't have it.
+- **Windows:** install age once with \`winget install FiloSottile.age\`, then right-click
+  \`${WINDOWS_SCRIPT}\` and choose **Run with PowerShell**, or run
+  \`powershell -ExecutionPolicy Bypass -File ${WINDOWS_SCRIPT}\` in this folder
 
-    brew install age                   # macOS
-    sudo apt install age               # Debian/Ubuntu
-    winget install FiloSottile.age     # Windows
-
-**2. Run the script for your system:**
-
-- **macOS or Linux:** open a terminal in this folder and run \`bash ${SCRIPTS[0]}\`
-- **Windows:** right-click \`${SCRIPTS[1]}\` and choose **Run with PowerShell**, or run
-  \`powershell -ExecutionPolicy Bypass -File ${SCRIPTS[1]}\` in this folder
-
-If the password is lost, enter the recovery code when the script asks for it. To write
-somewhere other than the Desktop, pass a new folder name: \`bash ${SCRIPTS[0]} ~/restored\`.
+If the password is lost, both scripts can use the recovery code instead.
 
 ## By hand
 
@@ -597,10 +657,14 @@ Decrypt a file:
 
 Delete \`vault.key\` when you are finished.
 
-## If the index is lost
+## If the index is damaged or lost
 
-The blobs are still readable — you just will not know their names. Decrypt them and
-identify each one by its contents:
+\`index.previous.age\` holds the index as it was before the last change. Read it the same way:
+
+    age -d -i vault.key index.previous.age
+
+If both are gone, the blobs are still readable — you just will not know their names.
+Decrypt them and identify each one by its contents:
 
     age -d -i vault.key -o recovered.bin 9f2c... && file recovered.bin
 
@@ -627,11 +691,19 @@ approximate sizes, and their modification times are visible to anyone holding th
     addBytes,
     readFile,
     writeFile,
+    writeDocs,
+    DOC_FILE,
     rename,
     remove,
     move,
     idAt,
     RESERVED,
     KEY_FILE,
+    // Shared with BackupVault, which keeps its key the same way.
+    getBytes,
+    sameBytes,
+    sealWithPassphrase: encToPassphrase,
+    openWithPassphrase: decWithPassphrase,
+    makeRecoveryCode,
   }
 })()

@@ -104,6 +104,7 @@ const init = async () => {
     el.addEventListener("click", async () => {
       await api("POST", "/api/auth/logout")
       clearWorkerData()
+      BackupVault.lock()
       showLogin()
     })
   })
@@ -202,6 +203,12 @@ const init = async () => {
     showVaultCreate()
   })
 
+  document.getElementById("new-backup-btn").addEventListener("click", () => {
+    newPopover.classList.remove("open")
+    showBackupVaultCreate()
+  })
+  wireBackupVault()
+
   document.getElementById("new-s3-btn").addEventListener("click", () => {
     newPopover.classList.remove("open")
     showS3Mount()
@@ -266,6 +273,10 @@ const init = async () => {
     if (!entries.length) return
     if (state.inVault) {
       saveVaultFile(entries[0])
+      return
+    }
+    if (backupUnlocked()) {
+      saveBackupFiles(entries)
       return
     }
     if (entries.length === 1 && !entries[0].isDir) {

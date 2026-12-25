@@ -79,7 +79,7 @@ func (s *server) bumpOnWrite(next http.Handler) http.Handler {
 			return
 		}
 		if strings.HasPrefix(p, "/api/files/") || strings.HasPrefix(p, "/api/media/") ||
-			strings.HasPrefix(p, "/api/trash/") || strings.HasPrefix(p, "/api/sync/") {
+			strings.HasPrefix(p, "/api/trash/") || strings.HasPrefix(p, "/api/vault/") || strings.HasPrefix(p, "/api/sync/") {
 			s.bumpSyncGen()
 		}
 	})

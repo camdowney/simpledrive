@@ -190,15 +190,54 @@ share links, and no media tools.
 **Recovery code:** Creating a vault shows a one-time recovery code. It is the
 only way in if you forget the passphrase, and there is no reset. Make sure to save it.
 
-**Getting your files back without SimpleDrive:** Every vault contains a
-plaintext `RECOVERY.md` explaining this, so a backup of the folder carries its
-own instructions. Using only the standard `age` CLI:
+**Opening a vault without SimpleDrive:** New vaults contain `open-vault.sh`. In
+any copy of the vault's folder on Linux, run:
 
 ```sh
-age -d vault.key.age > vault.key     # prompts for your passphrase
-age -d -i vault.key index.age        # prints blob id -> filename as JSON
-age -d -i vault.key <blob-id> > my-file.pdf
+bash open-vault.sh
 ```
+
+It asks for the password once, lists the files, and opens all of them or those
+matching a name into a new private folder in your home folder. It needs only the
+`age` command, and offers to install it if it is missing. Other options:
+
+- `bash open-vault.sh --recovery` uses the recovery code instead of the password.
+- `bash open-vault.sh --list` only lists the files.
+
+For a vault made before this script existed, click "Open script" in its bar to add
+it. On Windows, use `recover.ps1`.
+
+The vault keeps its previous list of file names as `index.previous.age`, and the
+script falls back to it if `index.age` is damaged. `RECOVERY.md` in each vault
+explains how to open it by hand.
+
+### Backup vaults
+
+A backup vault is a folder your backup script can add files to but can't open.
+Create one from the "+" menu. It contains:
+
+- `backup-vault.pub`: the public key, all your script needs to encrypt
+- `backup-vault.key.age`: the private key, encrypted with your passcode
+- `open-vault.sh`: opens the vault without SimpleDrive, as above
+- your backups, in any subfolders, as ordinary `.age` files
+
+```sh
+age -r <public key> -o backup.tar.gz.age.tmp backup.tar.gz
+mv backup.tar.gz.age.tmp backup.tar.gz.age
+```
+
+Names ending in `.tmp` are ignored, so a half-written backup is never listed.
+
+**Names are not hidden**, so your script can delete old backups by name and date.
+While the vault is locked you can still list, upload and delete files. Unlock it
+to preview or download them. Decryption happens in your browser.
+
+**Passcode:** There is no reset, so download the recovery key and keep it somewhere
+safe. Changing the passcode re-encrypts only `backup-vault.key.age`; older copies
+of that file still open with the old passcode.
+
+**Large files:** Downloads are decrypted as they stream, which needs HTTPS or
+`localhost`. Over plain HTTP, downloads are limited to 512 MB.
 
 ### Desktop sync
 

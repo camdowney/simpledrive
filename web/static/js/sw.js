@@ -26,8 +26,11 @@ const SHELL_URLS = [
   "/static/js/app/audio.js",
   "/static/js/app/jobs.js",
   "/static/js/app/account.js",
+  "/static/js/app/backup.js",
   "/static/js/app/init.js",
   "/static/js/vault.js",
+  "/static/js/vault-stream.js",
+  "/static/js/backup-vault.js",
   "/static/js/vault-worker.js",
   "/static/favicon.svg",
   "/static/manifest.json",
@@ -69,7 +72,62 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("message", (e) => {
   // Listings cached on this device belong to the session that fetched them, and end with it.
   if (e.data?.type === "clear-data") e.waitUntil(caches.delete(DATA))
+  if (e.data?.type === "vault-download") offerVaultDownload(e.data, e.ports[0])
+  if (e.data?.type === "vault-stop") vaultDownloads.get(e.data.id)?.stop()
 })
+
+// ─── Vault downloads ──────────────────────────────────────────────────────────
+
+// A page can't stream to disk itself, so it decrypts and this hands the bytes to the browser.
+const vaultDownloads = new Map()
+
+const offerVaultDownload = ({ id, name, size }, port) => {
+  let controller
+  const drop = () => vaultDownloads.delete(id)
+  const body = new ReadableStream(
+    {
+      start: (c) => {
+        controller = c
+      },
+      pull: () =>
+        new Promise((resolve) => {
+          port.onmessage = ({ data }) => {
+            if (data.error) controller.error(new Error("decryption stopped"))
+            else {
+              if (data.chunk.length) controller.enqueue(data.chunk)
+              if (data.last) controller.close()
+            }
+            if (data.error || data.last) drop()
+            resolve()
+          }
+          port.postMessage({ pull: true })
+        }),
+      cancel: () => {
+        port.postMessage({ cancel: true })
+        drop()
+      },
+    },
+    { highWaterMark: 0 }
+  )
+  const stop = () => {
+    controller.error(new Error("vault locked"))
+    drop()
+  }
+  vaultDownloads.set(id, { name, size, body, stop })
+  port.postMessage({ ready: true })
+}
+
+const takeVaultDownload = (id) => {
+  const file = vaultDownloads.get(id)
+  if (!file) return new Response("This download has expired.", { status: 404 })
+  const headers = {
+    "content-type": "application/octet-stream",
+    "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16))}`,
+    "cache-control": "no-store",
+  }
+  if (file.size !== null) headers["content-length"] = String(file.size)
+  return new Response(file.body, { headers })
+}
 
 // ─── Share target ─────────────────────────────────────────────────────────────
 
@@ -147,6 +205,11 @@ self.addEventListener("fetch", (event) => {
     return
   }
   if (event.request.method !== "GET") return
+
+  if (url.pathname.startsWith("/vault-download/")) {
+    event.respondWith(takeVaultDownload(url.pathname.split("/").pop()))
+    return
+  }
 
   // A share link's entry sets a cookie on the way through, so it can never be answered locally.
   if (event.request.mode === "navigate") {

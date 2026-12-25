@@ -380,6 +380,7 @@ const VIEWS = ["browser-view", "storage-view", "editor-view", "preview-view"]
 const TAB_OF = { "browser-view": "tab-files", "storage-view": "tab-storage" }
 
 const showOnly = (id) => {
+  releaseBackupPreview()
   for (const v of VIEWS) document.getElementById(v).classList.toggle("hidden", v !== id)
   const tab = TAB_OF[id]
   // A share link's visitor has no storage to look at, so the bar would be one tab wide.

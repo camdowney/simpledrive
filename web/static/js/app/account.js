@@ -106,9 +106,13 @@ const renderVaultLocked = (container) => {
              autocomplete="current-password" />
       <button class="btn btn-primary btn-lg" type="submit">Unlock</button>
     </form>
-    <p class="vault-error hidden" id="vault-error"></p>`
+    <p class="vault-error hidden" id="vault-error"></p>
+    <button type="button" class="btn btn-ghost" id="vault-locked-script">Open without SimpleDrive</button>`
   container.replaceChildren(panel)
 
+  const script = panel.querySelector("#vault-locked-script")
+  script.classList.toggle("hidden", !!state.share)
+  script.addEventListener("click", () => showVaultScript(state.vaultRoot))
   const input = panel.querySelector("#vault-pass")
   const err = panel.querySelector("#vault-error")
   // Someone who just locked a vault on a phone wants the keyboard gone, not thrown straight back.
@@ -303,10 +307,20 @@ const uploadToVault = async (upload, path) => {
 const scanForVault = async (path, relDir, plan) => {
   const data = await api("GET", `/api/files?path=${encodeURIComponent(path)}`)
   for (const e of data?.entries || []) {
-    if (e.isTrash || e.isMount || e.isVault) continue
+    if (e.isTrash || e.isMount || e.isVault || e.isBackupVault) {
+      plan.skipped?.push(relDir)
+      continue
+    }
     const at = joinPath(path, e.name)
     if (!e.isDir) {
-      plan.files.push({ path: at, name: e.name, size: e.size || 0, mime: e.mimeType, relDir })
+      plan.files.push({
+        path: at,
+        name: e.name,
+        size: e.size || 0,
+        mime: e.mimeType,
+        modified: e.modified,
+        relDir,
+      })
       continue
     }
     const dir = `${relDir}/${e.name}`

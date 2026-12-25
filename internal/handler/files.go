@@ -28,6 +28,8 @@ type entry struct {
 	IsTrash bool `json:"isTrash,omitempty"`
 	// IsVault marks an encrypted folder, which the client opens with a passphrase, not a listing.
 	IsVault bool `json:"isVault,omitempty"`
+	// IsBackupVault marks a folder of readable names over encrypted files, listed like any other.
+	IsBackupVault bool `json:"isBackupVault,omitempty"`
 	// A picture's pixel size, so the viewer's thumb stand-in holds the rect the full image will fill.
 	Width  int `json:"width,omitempty"`
 	Height int `json:"height,omitempty"`
@@ -130,6 +132,12 @@ func (s *server) filesHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// First: a backup may be named vault.key.age, which would otherwise pass for the other kind.
+	if root := s.backupRoot(abs); root != "" {
+		s.listBackupVault(w, abs, root, infos)
+		return
+	}
+
 	// A vault holds only machinery and random-id blobs; the client lists it from its own index.
 	if isVaultDir(abs) {
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -185,9 +193,10 @@ func (s *server) filesHandler(w http.ResponseWriter, r *http.Request) {
 		} else {
 			child := filepath.Join(abs, info.Name())
 			e.IsTrash = atRoot && info.Name() == trashDirName
-			e.IsVault = isVaultDir(child)
+			e.IsBackupVault = isBackupVaultDir(child)
+			e.IsVault = !e.IsBackupVault && isVaultDir(child)
 			// A vault holds only ciphertext, and the trash should read as the trash.
-			if !e.IsVault && !e.IsTrash {
+			if !e.IsVault && !e.IsBackupVault && !e.IsTrash {
 				e.HasThumb = s.thumbs.folderChild(child, fi.ModTime(), "name", false) != ""
 			}
 		}
@@ -279,6 +288,10 @@ func (s *server) downloadHandler(w http.ResponseWriter, r *http.Request) {
 func createUnique(dir, name string) (*os.File, error) {
 	ext := filepath.Ext(name)
 	base := strings.TrimSuffix(name, ext)
+	if ext == ageSuffix { // "a (1).txt.age", so it still opens as a .txt
+		inner := filepath.Ext(base)
+		base, ext = strings.TrimSuffix(base, inner), inner+ext
+	}
 	if base == "" { // Ext(".hidden") is the whole name; suffix after it, not before
 		base, ext = name, ""
 	}
@@ -311,7 +324,8 @@ func (s *server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, sh.refusal(), http.StatusForbidden)
 		return
 	}
-	if overwrite && (res.isS3() || !isVaultDir(destDir)) {
+	inBackup := !res.isS3() && s.backupRoot(destDir) != ""
+	if overwrite && (res.isS3() || inBackup || !isVaultDir(destDir)) {
 		jsonErr(w, "overwrite is only allowed inside a vault", http.StatusBadRequest)
 		return
 	}
@@ -376,6 +390,15 @@ func (s *server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		var src io.Reader = part
+		if inBackup {
+			if src, err = sealedOnly(name, part); err != nil {
+				part.Close()
+				jsonErr(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+
 		dst, err := createUnique(destDir, name)
 		if err != nil {
 			part.Close()
@@ -383,7 +406,7 @@ func (s *server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		_, copyErr := io.Copy(dst, part)
+		_, copyErr := io.Copy(dst, src)
 		part.Close()
 		dst.Close()
 		if copyErr != nil {
@@ -470,6 +493,10 @@ func (s *server) writeHandler(w http.ResponseWriter, r *http.Request) {
 
 	if res.isS3() {
 		s.writeS3(w, r, res, body.Content)
+		return
+	}
+	if s.backupRoot(filepath.Dir(res.abs)) != "" {
+		jsonErr(w, errPlainInVault.Error(), http.StatusBadRequest)
 		return
 	}
 	if err := os.WriteFile(res.abs, []byte(body.Content), 0644); err != nil {
@@ -607,6 +634,10 @@ func (s *server) renameHandler(w http.ResponseWriter, r *http.Request) {
 	fromAbs, toAbs := fromRes.abs, toRes.abs
 	finalAbs := fromAbs
 	if body.From != body.To {
+		if err := s.checkVaultRelocate(fromAbs, toAbs, true); err != nil {
+			jsonErr(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		if _, err := os.Stat(toAbs); err == nil {
 			jsonErr(w, "a file or folder with that name already exists", http.StatusConflict)
 			return
@@ -664,6 +695,10 @@ func (s *server) moveHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if fromRes.isS3() || toRes.isS3() {
+		if err := s.checkAcrossVault(fromRes, toRes, true); err != nil {
+			jsonErr(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		if err := s.moveAcross(r.Context(), fromRes, toRes); err != nil {
 			jsonErr(w, err.Error(), s3Status(err))
 			return
@@ -684,6 +719,10 @@ func (s *server) moveHandler(w http.ResponseWriter, r *http.Request) {
 	fromAbs, toAbs := fromRes.abs, toRes.abs
 	if _, err := os.Stat(toAbs); err == nil {
 		jsonErr(w, "a file or folder with that name already exists at the destination", http.StatusConflict)
+		return
+	}
+	if err := s.checkVaultRelocate(fromAbs, toAbs, true); err != nil {
+		jsonErr(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if err := os.Rename(fromAbs, toAbs); err != nil {
@@ -722,6 +761,10 @@ func (s *server) copyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if fromRes.isS3() || toRes.isS3() {
+		if err := s.checkAcrossVault(fromRes, toRes, false); err != nil {
+			jsonErr(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		if err := s.copyAcross(r.Context(), fromRes, toRes); err != nil {
 			jsonErr(w, err.Error(), s3Status(err))
 			return
@@ -741,6 +784,10 @@ func (s *server) copyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := os.Stat(toRes.abs); err == nil {
 		jsonErr(w, "a file or folder with that name already exists at the destination", http.StatusConflict)
+		return
+	}
+	if err := s.checkVaultRelocate(fromRes.abs, toRes.abs, false); err != nil {
+		jsonErr(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if err := copyTree(fromRes.abs, toRes.abs); err != nil {
@@ -854,6 +901,10 @@ func (s *server) deleteHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		s.revokeSharesUnder(body.Path)
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+	if isVaultKey(res.abs) {
+		jsonErr(w, errVaultKeyFile.Error(), http.StatusBadRequest)
 		return
 	}
 	if err := s.moveToTrash(res.abs); err != nil {

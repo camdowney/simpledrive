@@ -745,6 +745,12 @@
                 </svg>
                 Vault
               </button>
+              <button class="popover-item" id="new-backup-btn">
+                <svg class="btn-icon" aria-hidden="true">
+                  <use href="#icon-lock" />
+                </svg>
+                Backup vault
+              </button>
               <button class="popover-item" id="new-s3-btn">
                 <svg class="btn-icon" aria-hidden="true">
                   <use href="#icon-cloud" />
@@ -931,12 +937,40 @@
                 </svg>
                 Unlocked
               </span>
+              <button
+                class="btn btn-ghost vault-bar-push"
+                id="vault-script-btn"
+                title="Open this vault without SimpleDrive"
+              >
+                Open script
+              </button>
               <button class="btn btn-secondary" id="vault-lock-btn" title="Lock this vault">
                 <svg class="btn-icon" aria-hidden="true">
                   <use href="#icon-lock" />
                 </svg>
                 <span class="btn-label">Lock</span>
               </button>
+            </div>
+            <div class="vault-bar hidden" id="backup-bar">
+              <span class="vault-bar-state">
+                <svg class="btn-icon" aria-hidden="true">
+                  <use id="backup-state-icon" href="#icon-lock" />
+                </svg>
+                <span>Backup vault · <span id="backup-state">Locked</span></span>
+              </span>
+              <button class="btn btn-ghost vault-bar-push" id="backup-key-btn">Public key</button>
+              <span class="backup-more-wrap">
+                <button class="btn btn-ghost" id="backup-more-btn" aria-controls="backup-more">
+                  More
+                </button>
+                <span class="backup-more popover" id="backup-more">
+                  <button class="popover-item" id="backup-script-btn">Open script</button>
+                  <button class="popover-item" id="backup-passcode-btn">Change passcode</button>
+                  <button class="popover-item" id="backup-recovery-btn">Recovery key</button>
+                </span>
+              </span>
+              <button class="btn btn-secondary" id="backup-lock-btn">Unlock</button>
+              <p class="vault-error backup-note hidden" id="backup-note"></p>
             </div>
           </div>
         </div>
@@ -1321,7 +1355,9 @@
     <script src="/static/vendor/tui-color-picker.min.js"></script>
     <script src="/static/vendor/toastui-editor-plugin-color-syntax.min.js"></script>
     <script src="/static/vendor/age.min.js"></script>
+    <script src="/static/js/vault-stream.js"></script>
     <script src="/static/js/vault.js"></script>
+    <script src="/static/js/backup-vault.js"></script>
     <!-- One global scope split by section: load order is the dependency order, so never defer these. -->
     <script src="/static/js/app/core.js"></script>
     <script src="/static/js/app/modal.js"></script>
@@ -1334,6 +1370,7 @@
     <script src="/static/js/app/preview.js"></script>
     <script src="/static/js/app/audio.js"></script>
     <script src="/static/js/app/jobs.js"></script>
+    <script src="/static/js/app/backup.js"></script>
     <script src="/static/js/app/account.js"></script>
     <script src="/static/js/app/init.js"></script>
   </body>

@@ -608,7 +608,7 @@ const isResizableImage = (name) =>
 // Mounted objects are excluded: editing one would mean pulling it down and pushing it back.
 const mediaToolFor = (name) => {
   // A vault's files are ciphertext to ffmpeg, and handing it the plaintext would defeat the vault.
-  if (state.inMount || state.share || state.inVault) return null
+  if (state.inMount || state.share || state.inVault || state.backup) return null
   const type = fileType(name)
   if (type === "audio") return { label: "Trim audio", open: showTrimAudio }
   if (isResizableImage(name))
@@ -624,7 +624,8 @@ const selectionTool = (entries) => {
     entries.every((e) => isResizableImage(e.name)) &&
     !state.inMount &&
     !state.share &&
-    !state.inVault
+    !state.inVault &&
+    !state.backup
   )
     return {
       label: entries.length === 1 ? "Resize image" : `Resize ${entries.length} images`,
