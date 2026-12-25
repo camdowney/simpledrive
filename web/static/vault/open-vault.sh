@@ -62,6 +62,19 @@ if [ ! -t 0 ] && [ -z "${OPEN_VAULT_RELAUNCHED:-}" ] && [ -n "${DISPLAY:-}${WAYL
   done
 fi
 
+# A window that a double-click opened closes with the script, taking its last message along.
+own_window=
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  leader=$(ps -o sid= -p $$ 2>/dev/null | tr -d ' ')
+  case $(ps -o args= -p "${leader:-0}" 2>/dev/null) in *open-vault.sh*) own_window=1 ;; esac
+fi
+pause() {
+  [ -n "${own_window}${OPEN_VAULT_RELAUNCHED:-}" ] || return 0
+  printf '\nPress Enter to close.'
+  read -r _
+}
+trap pause EXIT
+
 if [ -f "$here/backup-vault.key.age" ]; then
   kind=backup
 elif [ -f "$here/vault.key.age" ] || [ -f "$here/vault.recovery.age" ]; then
@@ -466,6 +479,15 @@ open_files() {
   [ $failed = 0 ]
 }
 
+shown=
+show_folder() {
+  [ -n "$out" ] && [ -z "$shown" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 0
+  command -v xdg-open >/dev/null 2>&1 || return 0
+  shown=1
+  # In its own session, so the file manager outlives this window.
+  setsid xdg-open "$out" </dev/null >/dev/null 2>&1 &
+}
+
 offer_delete() {
   local answer=
   [ -n "$out" ] || return 0
@@ -484,10 +506,7 @@ on_exit() {
   local status=$?
   key=
   [ -z "$part" ] || rm -f -- "$part"
-  if [ -n "${OPEN_VAULT_RELAUNCHED:-}" ]; then
-    printf '\nPress Enter to close.'
-    read -r _
-  fi
+  pause
   exit "$status"
 }
 trap on_exit EXIT
@@ -518,6 +537,7 @@ match) open_files "$filter" || status=1 ;;
     [ "$filter" = q ] && break
     [ -z "$filter" ] && [ -n "$out" ] && break
     if open_files "$filter"; then status=0; else status=1; fi
+    show_folder
     [ -z "$filter" ] && [ -n "$out" ] && break
   done
   ;;
