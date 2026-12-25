@@ -30,7 +30,7 @@ service; your config and data are untouched.
 <details>
 <summary>Building from source instead</summary>
 
-Requires [Go](https://go.dev/) 1.22 or newer.
+Requires [Go](https://go.dev/) 1.26 or newer.
 
 ```sh
 git clone https://github.com/camdowney/simpledrive.git
@@ -43,8 +43,11 @@ go build -o simpledrive .
 **2. Run setup to create a config file:**
 
 ```sh
-./simpledrive setup -username X -password Y -root-dir Z -addr :8080
+./simpledrive setup -username X -password Y -root-dir Z -addr 127.0.0.1:8080
 ```
+
+`127.0.0.1` means only this machine can connect, so nobody can go around the HTTPS set up in
+step 5. If your `config.json` says `:8080`, change it to `127.0.0.1:8080` once Caddy is running.
 
 **3. Check that it starts:**
 
@@ -91,6 +94,17 @@ drive.yourdomain.com {
 
 Reload Caddy (`sudo systemctl reload caddy`) and SimpleDrive is now available at
 `https://drive.yourdomain.com`.
+
+Browsers that have opened it over HTTPS then refuse plain `http://` on that hostname for a year.
+
+## Two-factor login (optional)
+
+Click **Set up 2FA** at the top of the page, scan the QR code with an authenticator app or paste
+in the key, and enter a code. Print the backup codes: each works once if you lose your phone. It
+applies right away, to new web logins and new sync devices.
+
+To turn it off, including when you're locked out, run `sudo ./simpledrive 2fa off` in the folder
+with `config.json`. `2fa on` sets it up from there too.
 
 ## Adding ffmpeg (optional)
 
@@ -164,7 +178,8 @@ loudness. Disabled on iOS; requires ffmpeg.
 
 ### Sharing
 
-Share links give others access to a file or folder. Links can be view-only, view and edit, or drop box mode.
+Share links give others access to a file or folder. Links can be view-only, view and edit, or drop box mode,
+and can expire on their own.
 
 ![Creating a share link for a folder](images/share-links.png)
 
@@ -206,6 +221,10 @@ matching a name into a new private folder in your home folder. It needs only the
 
 For a vault made before this script existed, click "Open script" in its bar to add
 it. On Windows, use `recover.ps1`.
+
+**Browser unlock:** To open a vault only with the script, click "Turn off browser unlock"
+on its lock screen, or in the "More" menu of a backup vault. SimpleDrive then never asks
+for its password. You can turn it back on at any time, without the password.
 
 The vault keeps its previous list of file names as `index.previous.age`, and the
 script falls back to it if `index.age` is damaged. `RECOVERY.md` in each vault
@@ -288,16 +307,16 @@ at any depth; one with a slash (`/build`) matches from the top.
 missing, as when the folder is an unmounted disk, sync stops rather than reading
 that as every file having been deleted. Symlinks aren't synced.
 
-**Updates:** The desktop copy keeps itself on the same build as your server.
-About once an hour, and whenever a sync fails, it compares its own binary with
-the server's. If they differ, it downloads the server's, checks it, swaps it in
-and restarts, so deploying the server is all an upgrade takes. This needs both
-machines on the same CPU type; otherwise the page says an update is waiting. Turn it off with
+**Updates:** About once an hour, and whenever a sync fails, the desktop copy compares
+itself with the server's. If they differ, it shows a notification, and **Install** on its
+page downloads the server's copy, swaps it in and restarts. Nothing is installed until you
+say so. This needs both machines on the same CPU type. Turn the check off with
 `simpledrive sync -no-update`.
 
 **Devices:** On the server, `simpledrive devices` lists the logged-in devices and
 `simpledrive devices -revoke laptop` logs one out. A device token works only for
-sync, so it can't create share links or empty the trash.
+sync, so it can't create share links or empty the trash. Changing the password signs
+every device out.
 
 **Moving from Syncthing:** Stop Syncthing for the folder, then choose the same
 local folder when setting up. The first sync compares files by content,
@@ -315,14 +334,16 @@ left out on both sides, so they can be deleted once you've switched.
 | `root_dir`      | `-root-dir`      | —       | Directory served as the drive. Required.                                               |
 | `username`      | `-username`      | —       | Login username. Required.                                                              |
 | `password_hash` | `-password`      | —       | bcrypt hash of the password. Required; `setup` generates it.                           |
-| `session_hours` | `-session-hours` | `48`    | Hours of inactivity before sign-out. Absent from `config.json`, it is 24.             |
+| `session_hours` | `-session-hours` | `48`    | Hours of inactivity before sign-out. Absent from `config.json`, it is 24.              |
 | `trash_days`    | `-trash-days`    | `7`     | Days a deleted file stays in `.trash`. Negative keeps it indefinitely.                 |
+
+Browsers are signed out after 90 days, however active.
 
 Alongside `config.json`, the server keeps `thumbcache/` (thumbnails),
 `prefs.json` (UI preferences), `tags.json` (tag catalog and assignments),
 `mounts.json` (S3 mount definitions, including credentials), `shares.json`
 (share tokens), `trash.json` (where each trashed file came from),
-`devices.json` (hashed sync device tokens), and `synchash.json` (cached file hashes for sync). Keep `config.json` itself outside `root_dir`; anything inside it is servable, and several of these files hold secrets.
+`devices.json` (hashed sync device tokens), `twofactor.json` (the 2FA secret), and `synchash.json` (cached file hashes for sync). Keep `config.json` itself outside `root_dir`; anything inside it is servable, and several of these files hold secrets.
 
 ## AI Disclaimer
 

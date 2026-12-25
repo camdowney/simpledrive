@@ -141,9 +141,10 @@ func (s *server) filesHandler(w http.ResponseWriter, r *http.Request) {
 	// A vault holds only machinery and random-id blobs; the client lists it from its own index.
 	if isVaultDir(abs) {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"path":    relOf(abs, s.cfg.RootDir),
-			"inVault": true,
-			"entries": []entry{},
+			"path":      relOf(abs, s.cfg.RootDir),
+			"inVault":   true,
+			"unlockOff": browserUnlockOff(abs),
+			"entries":   []entry{},
 		})
 		return
 	}
@@ -379,8 +380,15 @@ func (s *server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		src, err := s.checkLinkFile(r, name, part)
+		if err != nil {
+			part.Close()
+			jsonErr(w, err.Error(), http.StatusForbidden)
+			return
+		}
+
 		if overwrite {
-			final, err := saveOverwrite(destDir, name, part)
+			final, err := saveOverwrite(destDir, name, src)
 			part.Close()
 			if err != nil {
 				jsonErr(w, "write error", http.StatusInternalServerError)
@@ -390,9 +398,8 @@ func (s *server) uploadHandler(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		var src io.Reader = part
 		if inBackup {
-			if src, err = sealedOnly(name, part); err != nil {
+			if src, err = sealedOnly(name, src); err != nil {
 				part.Close()
 				jsonErr(w, err.Error(), http.StatusBadRequest)
 				return
@@ -499,6 +506,10 @@ func (s *server) writeHandler(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, errPlainInVault.Error(), http.StatusBadRequest)
 		return
 	}
+	if _, err := s.checkLinkFile(r, filepath.Base(res.abs), strings.NewReader(body.Content)); err != nil {
+		jsonErr(w, err.Error(), http.StatusForbidden)
+		return
+	}
 	if err := os.WriteFile(res.abs, []byte(body.Content), 0644); err != nil {
 		jsonErr(w, "write error", http.StatusInternalServerError)
 		return
@@ -520,6 +531,11 @@ func (s *server) mkdirHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	res, ok := s.resolvePath(w, r, body.Path)
 	if !ok {
+		return
+	}
+	// The suffixed name would be made beside the shared folder, outside the link.
+	if sh := shareOf(r); body.Unique && sh != nil && cleanRel(body.Path) == sh.Path {
+		jsonErr(w, "already exists", http.StatusConflict)
 		return
 	}
 	if res.isS3() {
@@ -638,6 +654,10 @@ func (s *server) renameHandler(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if err := s.checkLinkMove(r, fromAbs, toAbs); err != nil {
+			jsonErr(w, err.Error(), http.StatusForbidden)
+			return
+		}
 		if _, err := os.Stat(toAbs); err == nil {
 			jsonErr(w, "a file or folder with that name already exists", http.StatusConflict)
 			return
@@ -725,6 +745,10 @@ func (s *server) moveHandler(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if err := s.checkLinkMove(r, fromAbs, toAbs); err != nil {
+		jsonErr(w, err.Error(), http.StatusForbidden)
+		return
+	}
 	if err := os.Rename(fromAbs, toAbs); err != nil {
 		if os.IsNotExist(err) {
 			jsonErr(w, "not found", http.StatusNotFound)
@@ -788,6 +812,10 @@ func (s *server) copyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.checkVaultRelocate(fromRes.abs, toRes.abs, false); err != nil {
 		jsonErr(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.checkLinkMove(r, fromRes.abs, toRes.abs); err != nil {
+		jsonErr(w, err.Error(), http.StatusForbidden)
 		return
 	}
 	if err := copyTree(fromRes.abs, toRes.abs); err != nil {

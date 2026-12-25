@@ -113,6 +113,10 @@ func (s *server) uploadChunkHandler(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, "bad name", http.StatusBadRequest)
 		return
 	}
+	if _, err := s.checkLinkFile(r, name, nil); err != nil {
+		jsonErr(w, err.Error(), http.StatusForbidden)
+		return
+	}
 	inBackup := s.backupRoot(destDir) != ""
 	if inBackup {
 		if err := checkBackupName(name); err != nil {

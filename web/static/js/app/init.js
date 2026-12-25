@@ -60,6 +60,7 @@ const init = async () => {
         ensureView()
         syncPrefsFromServer()
         syncTagsFromServer()
+        syncTwoFactor()
         startJobPolling() // a transcode queued before a reload is still running on the server
         takeSharedFiles()
       } else {
@@ -299,6 +300,9 @@ const init = async () => {
     showCopyTo(getSelectedEntries().filter((e) => !e.isTrash))
   })
 
+  document.querySelectorAll(".js-2fa").forEach((el) => {
+    el.addEventListener("click", showTwoFactorSetup)
+  })
   document.querySelectorAll(".js-storage").forEach((el) => {
     el.addEventListener("click", showStorage)
   })

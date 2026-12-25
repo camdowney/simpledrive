@@ -256,9 +256,12 @@ func TestBackupVaultKeepsItsKeyFiles(t *testing.T) {
 			t.Errorf("rename %s: %d", name, rec.Code)
 		}
 	}
-	for to, want := range map[string]int{"a.txt": 400, "a.age.tmp": 400, backupPubName: 400, "b.age": 200} {
-		if rec := postJSON(t, s.renameHandler, "/", jsonBody(t, map[string]string{"dir": "/B", "from": "a.age", "to": to})); rec.Code != want {
-			t.Errorf("rename to %s: %d, want %d", to, rec.Code, want)
+	for _, c := range []struct {
+		to   string
+		want int
+	}{{"a.txt", 400}, {"a.age.tmp", 400}, {backupPubName, 400}, {noBrowserName, 400}, {"b.age", 200}} {
+		if rec := postJSON(t, s.renameHandler, "/", jsonBody(t, map[string]string{"dir": "/B", "from": "a.age", "to": c.to})); rec.Code != c.want {
+			t.Errorf("rename to %s: %d, want %d", c.to, rec.Code, c.want)
 		}
 	}
 	if rec := postJSON(t, s.deleteHandler, "/", `{"path":"/B/b.age"}`); rec.Code != 200 {
@@ -397,5 +400,34 @@ func TestVaultIndexKeepsPrevious(t *testing.T) {
 	names, _ := filepath.Glob(filepath.Join(dir, ".upload-*"))
 	if len(names) != 0 {
 		t.Errorf("left behind: %v", names)
+	}
+}
+
+func TestBrowserUnlockToggle(t *testing.T) {
+	s, root := backupServer(t)
+	makeVault(t, root, "Old")
+	makeBackupVault(t, root, "B")
+	set := func(path string, on bool) int {
+		return postJSON(t, s.browserUnlockHandler, "/", jsonBody(t, map[string]any{"path": path, "on": on})).Code
+	}
+	for _, p := range []string{"/Old", "/B"} {
+		// Each step is asked for twice: a second click, or a second tab, must not fail.
+		for _, on := range []bool{true, false, false, true, true} {
+			if code := set(p, on); code != 200 {
+				t.Errorf("%s on=%v: %d", p, on, code)
+			}
+			rec := httptest.NewRecorder()
+			s.filesHandler(rec, httptest.NewRequest(http.MethodGet, "/api/files?path="+p, nil))
+			body := rec.Body.String()
+			if off := strings.Contains(body, `"unlockOff":true`); off == on || strings.Contains(body, noBrowserName) {
+				t.Errorf("%s on=%v: %s", p, on, body)
+			}
+		}
+	}
+	if err := os.Mkdir(filepath.Join(root, "Plain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if set("/Plain", false) != 400 || browserUnlockOff(filepath.Join(root, "Plain")) {
+		t.Error("an ordinary folder took the setting")
 	}
 }

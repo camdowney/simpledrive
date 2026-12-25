@@ -638,6 +638,12 @@ func (c *thumbCache) background(gen func()) {
 	}
 	go func() {
 		defer func() { <-c.bgSem }()
+		// net/http recovers a panicking request, but one out here would take the whole server down.
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("background media job: %v", p)
+			}
+		}()
 		gen()
 	}()
 }

@@ -15,7 +15,7 @@ import (
 )
 
 // setup logs a device in and saves its config; both the CLI and the web UI come through here.
-func setup(ctx context.Context, server, username, password, device, dir string) (*Config, error) {
+func setup(ctx context.Context, server, username, password, code, device, dir string) (*Config, error) {
 	server = strings.TrimRight(strings.TrimSpace(server), "/")
 	if server != "" && !strings.Contains(server, "://") {
 		server = "https://" + server
@@ -39,7 +39,7 @@ func setup(ctx context.Context, server, username, password, device, dir string) 
 		return nil, errors.New("enter your username and password")
 	}
 
-	token, err := newAPI(server, "").login(ctx, strings.TrimSpace(username), password, device)
+	token, err := newAPI(server, "").login(ctx, strings.TrimSpace(username), password, code, device)
 	if err != nil {
 		return nil, fmt.Errorf("couldn't sign in: %w", err)
 	}
@@ -85,7 +85,15 @@ func Init(ctx context.Context, server, dir, device, username string) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := setup(ctx, server, username, password, device, dir)
+	cfg, err := setup(ctx, server, username, password, "", device, dir)
+	if errors.As(err, new(codeError)) {
+		fmt.Print("Authenticator code: ")
+		code, rerr := in.ReadString('\n')
+		if rerr != nil && code == "" {
+			return rerr
+		}
+		cfg, err = setup(ctx, server, username, password, strings.TrimSpace(code), device, dir)
+	}
 	if err != nil {
 		return err
 	}

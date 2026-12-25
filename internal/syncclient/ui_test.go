@@ -79,7 +79,11 @@ func TestUISetupThroughThePage(t *testing.T) {
 	write(t, r.root, "hello.txt", "from the drive")
 
 	var st Status
-	json.Unmarshal(u.do(t, http.MethodGet, "/api/status", "", nil).Body.Bytes(), &st)
+	first := u.do(t, http.MethodGet, "/api/status", "", nil).Body.Bytes()
+	if !strings.Contains(string(first), `"events":[]`) {
+		t.Fatalf("the page needs a list, even empty: %s", first)
+	}
+	json.Unmarshal(first, &st)
 	if st.State != "setup" {
 		t.Fatalf("want setup, got %q", st.State)
 	}

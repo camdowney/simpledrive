@@ -315,7 +315,7 @@ read_backup() {
   while IFS= read -r -d '' file; do
     rel=${file#"$here"/}
     case $rel in
-    backup-vault.key.age | backup-vault.pub | open-vault.sh | *.tmp) continue ;;
+    backup-vault.key.age | backup-vault.pub | open-vault.sh | .browser-unlock-off | *.tmp) continue ;;
     *.age)
       paths+=("$rel")
       names+=("${rel%.age}")

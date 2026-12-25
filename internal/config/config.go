@@ -28,6 +28,8 @@ type Config struct {
 	TrashIndexPath string `json:"-"`
 	DevicesPath    string `json:"-"`
 	SyncHashPath   string `json:"-"`
+	TwoFactorPath  string `json:"-"`
+	Path           string `json:"-"`
 }
 
 // DefaultTrashDays is the retention applied when trash_days is unset.
@@ -105,5 +107,7 @@ func Load(path string) (*Config, error) {
 	cfg.TrashIndexPath = filepath.Join(dir, "trash.json")
 	cfg.DevicesPath = filepath.Join(dir, "devices.json")
 	cfg.SyncHashPath = filepath.Join(dir, "synchash.json")
+	cfg.TwoFactorPath = filepath.Join(dir, "twofactor.json")
+	cfg.Path = configAbs
 	return cfg, nil
 }

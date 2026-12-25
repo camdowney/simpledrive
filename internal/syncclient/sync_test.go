@@ -50,7 +50,7 @@ func newRig(t *testing.T) *rig {
 // device logs a new sync client in, with its own folder and state.
 func (r *rig) device(name string) *syncer {
 	r.t.Helper()
-	token, err := newAPI(r.server, "").login(context.Background(), "me", "correct horse battery", name)
+	token, err := newAPI(r.server, "").login(context.Background(), "me", "correct horse battery", "", name)
 	if err != nil {
 		r.t.Fatal(err)
 	}

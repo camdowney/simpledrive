@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -44,6 +45,16 @@ func (r *RateLimiter) remoteIP(req *http.Request) string {
 	return forwardedFor(req, host)
 }
 
+// bucket groups an IPv6 /64, which one customer holds whole and could otherwise hop through.
+func (r *RateLimiter) bucket(req *http.Request) string {
+	host := r.remoteIP(req)
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() != nil {
+		return host
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
+
 // A client sends an X-Forwarded-For of its own that the proxy appends to, so the proxy's entry is
 // the last. X-Real-IP is read only when no chain arrived, since a proxy may pass a forged one on.
 func forwardedFor(req *http.Request, fallback string) string {
@@ -62,7 +73,7 @@ func forwardedFor(req *http.Request, fallback string) string {
 
 // Allow reserves a try until release, so a burst sent during the bcrypt check can't outrun maxFails.
 func (r *RateLimiter) Allow(req *http.Request) (release func(), ok bool) {
-	ip := r.remoteIP(req)
+	ip := r.bucket(req)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -97,7 +108,8 @@ func (r *RateLimiter) Allow(req *http.Request) (release func(), ok bool) {
 }
 
 func (r *RateLimiter) RecordFail(req *http.Request) {
-	ip := r.remoteIP(req)
+	log.Printf("failed login from %s", r.remoteIP(req))
+	ip := r.bucket(req)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -113,7 +125,7 @@ func (r *RateLimiter) RecordFail(req *http.Request) {
 }
 
 func (r *RateLimiter) Reset(req *http.Request) {
-	ip := r.remoteIP(req)
+	ip := r.bucket(req)
 	r.mu.Lock()
 	delete(r.attempts, ip)
 	r.mu.Unlock()

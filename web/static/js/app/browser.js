@@ -152,6 +152,7 @@ const applyListing = (path, data, { pushHash = true, keepSelection = false } = {
   // Only the vault's own folder is a real directory; a subfolder's listing carries its root along.
   state.vaultRoot = state.inVault ? data.vaultRoot || path : null
   state.backup = data.backupVault ? { root: data.backupVault, publicKey: data.publicKey } : null
+  state.unlockOff = data.unlockOff === true
   // Decrypted bytes must not outlive the vault they came from.
   if (!vaultUnlocked()) releaseVaultBlobs()
   // A locked vault's real listing is ciphertext under random ids; the unlock panel stands in.

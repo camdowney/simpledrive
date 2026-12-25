@@ -36,6 +36,9 @@ type Status struct {
 	Hostname   string     `json:"hostname"`
 	Version    string     `json:"version"`
 	UpdateNote string     `json:"updateNote,omitempty"`
+	// Update is a version waiting for a yes.
+	Update     *syncproto.BinaryInfo `json:"update,omitempty"`
+	Installing bool                  `json:"installing,omitempty"`
 }
 
 // Agent runs the sync in the background and lets the web UI start, stop and watch it.
@@ -44,6 +47,7 @@ type Agent struct {
 	local      chan struct{}
 	kick       chan struct{}
 	updateKick chan struct{}
+	install    chan string
 	w          *watcher
 
 	mu         sync.Mutex
@@ -57,13 +61,15 @@ type Agent struct {
 	inFlight   *Transfer
 	events     []Event
 	updateNote string
+	update     *syncproto.BinaryInfo
+	installing bool
 	cancel     context.CancelFunc
 	done       chan struct{}
 }
 
 func NewAgent(interval time.Duration) *Agent {
 	a := &Agent{interval: interval, local: make(chan struct{}, 1), kick: make(chan struct{}, 1),
-		updateKick: make(chan struct{}, 1)}
+		updateKick: make(chan struct{}, 1), install: make(chan string, 1)}
 	if cfg, err := LoadConfig(); err == nil {
 		a.cfg = cfg
 	}
@@ -224,8 +230,8 @@ func (a *Agent) Status() Status {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	st.UpdateNote = a.updateNote
-	st.Events = slices.Clone(a.events)
+	st.UpdateNote, st.Update, st.Installing = a.updateNote, a.update, a.installing
+	st.Events = append([]Event{}, a.events...) // nil would reach the page as null
 	slices.Reverse(st.Events)
 	if a.cfg == nil {
 		st.State = "setup"
@@ -261,8 +267,8 @@ func (a *Agent) Status() Status {
 	return st
 }
 
-func (a *Agent) Setup(ctx context.Context, server, username, password, device, dir string) error {
-	cfg, err := setup(ctx, server, username, password, device, dir)
+func (a *Agent) Setup(ctx context.Context, server, username, password, code, device, dir string) error {
+	cfg, err := setup(ctx, server, username, password, code, device, dir)
 	if err != nil {
 		return err
 	}

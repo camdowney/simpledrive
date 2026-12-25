@@ -65,6 +65,19 @@ func (s *server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// Browsers mark where a request came from; other clients send nothing, and carry no cookies either.
+func refuseOtherSites(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		site := r.Header.Get("Sec-Fetch-Site")
+		if r.Method != http.MethodGet && r.Method != http.MethodHead &&
+			(site == "cross-site" || site == "same-site") {
+			jsonErr(w, "request came from another site", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // requireAccess admits the owner, or a share link whose mode reaches the level this route needs.
 func (s *server) requireAccess(next http.HandlerFunc, level access) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +102,10 @@ func (s *server) requireAccess(next http.HandlerFunc, level access) http.Handler
 		if !sh.allows(level) {
 			jsonErr(w, sh.refusal(), http.StatusForbidden)
 			return
+		}
+		// Every write route takes a small JSON body, the editor's file being the largest.
+		if level == accessWrite {
+			r.Body = http.MaxBytesReader(w, r.Body, maxEditableSize)
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), shareCtxKey, sh)))
 	}

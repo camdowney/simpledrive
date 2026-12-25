@@ -48,6 +48,10 @@
             <input name="password" type="password" autocomplete="current-password" required />
           </label>
         </div>
+        <label id="code-field" hidden>
+          Code from your authenticator app
+          <input name="code" inputmode="numeric" autocomplete="one-time-code" />
+        </label>
         <label>
           Folder on this computer
           <span class="with-button">
@@ -89,6 +93,11 @@
         <div id="alert" class="alert" hidden>
           <p id="alert-text"></p>
           <button type="button" id="relogin" class="btn" hidden>Sign in again</button>
+        </div>
+
+        <div id="update" class="alert" hidden>
+          <p id="update-text"></p>
+          <button type="button" id="install" class="btn">Install</button>
         </div>
 
         <div class="actions">

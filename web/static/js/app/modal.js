@@ -262,11 +262,20 @@ const SHARE_LABEL_MAX = 60
 
 const SHARE_MODE_LABEL = { edit: "View &amp; edit", drop: "Drop box", view: "View only" }
 
+const shareExpiry = (sh) => {
+  if (!sh.expires) return ""
+  const end = new Date(sh.expires)
+  return end <= Date.now()
+    ? "Expired"
+    : `Until ${end.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
+}
+
 const shareLinkHtml = (sh) => `
   <div class="share-link" data-id="${esc(sh.id)}" data-url="${esc(shareUrl(sh.token))}">
     <span class="share-link-mode">${SHARE_MODE_LABEL[sh.mode] || SHARE_MODE_LABEL.view}</span>
     <input class="share-link-label js-share-label" placeholder="Add a label"
       maxlength="${SHARE_LABEL_MAX}" value="${esc(sh.label || "")}" aria-label="Link label" />
+    ${sh.expires ? `<span class="share-link-expiry" title="${esc(fmtDate(sh.expires))}">${shareExpiry(sh)}</span>` : ""}
     <button type="button" class="share-link-btn js-share-copy" title="Copy link" aria-label="Copy link">
       <svg class="btn-icon" aria-hidden="true"><use href="#icon-copy" /></svg>
     </button>
@@ -294,6 +303,13 @@ const shareSectionHtml = (rel, name, shares, isDir) => {
         <option value="view">View only</option>
         <option value="edit">View &amp; edit</option>
         ${drop}
+      </select>
+      <select class="share-new-mode" id="share-new-days" aria-label="Expires">
+        <option value="0">No expiry</option>
+        <option value="1">1 day</option>
+        <option value="7">7 days</option>
+        <option value="30">30 days</option>
+        <option value="90">90 days</option>
       </select>
       <button type="button" class="btn btn-secondary share-new-create" id="share-new-create">Create</button>
     </div>
@@ -337,8 +353,9 @@ const wireShareSection = (rel) => {
 
   createBtn.onclick = async () => {
     const mode = document.getElementById("share-new-mode").value
+    const days = +document.getElementById("share-new-days").value
     try {
-      const sh = await api("POST", "/api/shares", { path: rel, mode, label: labelInp.value })
+      const sh = await api("POST", "/api/shares", { path: rel, mode, label: labelInp.value, days })
       list.insertAdjacentHTML("beforeend", shareLinkHtml(sh))
       labelInp.value = ""
       await copyShareUrl(list.querySelector(`.share-link[data-id="${sh.id}"]`))

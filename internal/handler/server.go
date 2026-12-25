@@ -40,7 +40,12 @@ type server struct {
 
 	devicesMu    sync.Mutex
 	devicesCache jsonCache[device]
-	syncSt       syncState
+
+	twoFactorMu    sync.Mutex
+	codeFails      int
+	codeFailsSince time.Time
+
+	syncSt syncState
 }
 
 func New(cfg *config.Config, webFS embed.FS) http.Handler {
@@ -56,6 +61,7 @@ func New(cfg *config.Config, webFS embed.FS) http.Handler {
 		s3Clients: map[string]*s3.Client{},
 		parts:     map[string]*sync.Mutex{},
 	}
+	s.dropOldLogins()
 	go s.thumbs.gcLoop()
 	go s.trashGCLoop()
 	go s.uploadsGCLoop()
@@ -103,6 +109,11 @@ func New(cfg *config.Config, webFS embed.FS) http.Handler {
 	// Owner-only: a share link's holder must not put back what the owner deleted.
 	s.mux.HandleFunc("/api/trash/restore", s.requireAuth(post(s.trashRestoreHandler)))
 
+	// Turning it off is left to the command line, so a stolen session can't.
+	s.mux.HandleFunc("/api/2fa", s.requireAuth(get(s.twoFactorStatusHandler)))
+	s.mux.HandleFunc("/api/2fa/start", s.requireAuth(post(s.twoFactorStartHandler)))
+	s.mux.HandleFunc("/api/2fa/enable", s.requireAuth(post(s.twoFactorEnableHandler)))
+
 	s.mux.HandleFunc("/api/prefs", s.requireAuth(s.prefsHandler))
 	// Owner-only: a share link carries no tags, so its holder never reads or writes this.
 	s.mux.HandleFunc("/api/tags", s.requireAuth(s.tagsHandler))
@@ -111,6 +122,7 @@ func New(cfg *config.Config, webFS embed.FS) http.Handler {
 	// Owner-only: a link's holder must not re-key a vault or plant a script in one.
 	s.mux.HandleFunc("/api/vault/backup/create", s.requireAuth(post(s.backupVaultCreateHandler)))
 	s.mux.HandleFunc("/api/vault/backup/passcode", s.requireAuth(post(s.backupVaultPasscodeHandler)))
+	s.mux.HandleFunc("/api/vault/browser-unlock", s.requireAuth(post(s.browserUnlockHandler)))
 	s.mux.HandleFunc("/api/vault/script", s.requireAuth(s.vaultScriptHandler))
 	// Owner-only: how full the drive is, and what is filling it, is nothing a link speaks for.
 	s.mux.HandleFunc("/api/usage", s.requireAuth(get(s.usageHandler)))
@@ -133,11 +145,11 @@ func New(cfg *config.Config, webFS embed.FS) http.Handler {
 	// Root scope, so one worker covers the whole app; the version query busts it per build.
 	s.mux.HandleFunc("/sw.js", s.serviceWorkerHandler)
 
-	return securityHeaders(compress(s.bumpOnWrite(s.mux)))
+	return s.securityHeaders(refuseOtherSites(compress(s.bumpOnWrite(s.mux))))
 }
 
 // Restrictive CSP: script-src 'self' blocks uploaded-file XSS; 'unsafe-eval' is for the editor.
-func securityHeaders(next http.Handler) http.Handler {
+func (s *server) securityHeaders(next http.Handler) http.Handler {
 	const csp = "default-src 'self'; " +
 		"script-src 'self' 'unsafe-eval'; " +
 		"style-src 'self' 'unsafe-inline'; " +
@@ -156,6 +168,9 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "SAMEORIGIN")
 		h.Set("Referrer-Policy", "no-referrer")
+		if s.secureRequest(r) {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

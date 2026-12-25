@@ -16,10 +16,13 @@ import (
 
 // The browser does all encryption and decryption; this side only ever handles age data.
 const (
-	backupKeyName    = "backup-vault.key.age" // the private key, under the passcode
-	backupPubName    = "backup-vault.pub"     // the public key, plaintext
-	openScriptName   = "open-vault.sh"
-	legacyScriptName = "recover.sh" // what open-vault.sh replaced in ordinary vaults
+	backupKeyName     = "backup-vault.key.age" // the private key, under the passcode
+	backupPubName     = "backup-vault.pub"     // the public key, plaintext
+	openScriptName    = "open-vault.sh"
+	legacyScriptName  = "recover.sh" // what open-vault.sh replaced in ordinary vaults
+	windowsScriptName = "recover.ps1"
+	// In the vault itself, so the setting survives a rename and shows on every device.
+	noBrowserName = ".browser-unlock-off"
 )
 
 const ageSuffix = ".age"
@@ -58,7 +61,13 @@ func (s *server) backupRoot(dir string) string {
 }
 
 func isVaultMachinery(name string) bool {
-	return name == backupKeyName || name == backupPubName || name == openScriptName
+	return name == backupKeyName || name == backupPubName || name == openScriptName ||
+		name == noBrowserName
+}
+
+func browserUnlockOff(root string) bool {
+	_, err := os.Lstat(filepath.Join(root, noBrowserName))
+	return err == nil
 }
 
 // isVaultKey reports whether abs is one of the two files a backup vault can't do without.
@@ -187,6 +196,7 @@ func (s *server) listBackupVault(w http.ResponseWriter, abs, root string, infos 
 		"path":        relOf(abs, s.cfg.RootDir),
 		"backupVault": relOf(root, s.cfg.RootDir),
 		"publicKey":   readPublicKey(root),
+		"unlockOff":   browserUnlockOff(root),
 		"entries":     entries,
 	})
 }
@@ -322,6 +332,33 @@ func (s *server) backupVaultPasscodeHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if _, err := saveOverwrite(dir, backupKeyName, bytes.NewReader(body.Key)); err != nil {
+		jsonErr(w, "write error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// browserUnlockHandler — POST /api/vault/browser-unlock {path, on}
+func (s *server) browserUnlockHandler(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Path string `json:"path"`
+		On   bool   `json:"on"`
+	}
+	dir, ok := s.vaultRequest(w, r, &body, &body.Path)
+	if !ok {
+		return
+	}
+	if !isBackupVaultDir(dir) && !isVaultDir(dir) {
+		jsonErr(w, "this folder isn't a vault", http.StatusBadRequest)
+		return
+	}
+	var err error
+	if marker := filepath.Join(dir, noBrowserName); body.On {
+		err = os.Remove(marker)
+	} else {
+		err = createNew(marker, []byte("SimpleDrive won't unlock this vault in the browser while this file is here.\n"))
+	}
+	if err != nil && browserUnlockOff(dir) == body.On {
 		jsonErr(w, "write error", http.StatusInternalServerError)
 		return
 	}

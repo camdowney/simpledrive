@@ -7,7 +7,11 @@ import (
 	"time"
 )
 
+// maxAge ends even a session in constant use, so a stolen cookie can't be kept alive forever.
+const maxAge = 90 * 24 * time.Hour
+
 type session struct {
+	created time.Time
 	expires time.Time
 	issued  time.Time // when the cookie last carried expires to the browser
 }
@@ -27,17 +31,18 @@ func NewStore(ttl time.Duration) *Store {
 	return s
 }
 
-func (s *Store) Create() (string, error) {
+func (s *Store) Create() (token string, expires time.Time, err error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
-	token := hex.EncodeToString(b)
+	token = hex.EncodeToString(b)
 	now := time.Now()
+	expires = now.Add(min(s.ttl, maxAge))
 	s.mu.Lock()
-	s.sessions[token] = &session{expires: now.Add(s.ttl), issued: now}
+	s.sessions[token] = &session{created: now, expires: expires, issued: now}
 	s.mu.Unlock()
-	return token, nil
+	return token, expires, nil
 }
 
 // A non-zero reissue means the browser's cookie lags enough to be sent again with that expiry.
@@ -50,6 +55,9 @@ func (s *Store) Touch(token string) (ok bool, reissue time.Time) {
 		return false, time.Time{}
 	}
 	sess.expires = now.Add(s.ttl)
+	if end := sess.created.Add(maxAge); sess.expires.After(end) {
+		sess.expires = end
+	}
 	if now.Sub(sess.issued) >= s.reissueEvery() {
 		sess.issued = now
 		return true, sess.expires

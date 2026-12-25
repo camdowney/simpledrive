@@ -51,7 +51,7 @@ func uiKey() (string, error) {
 }
 
 // Serve runs the sync with its web UI until the UI's Quit or ctx ends it.
-func Serve(ctx context.Context, addr string, openBrowser, autoUpdate bool, interval time.Duration) error {
+func Serve(ctx context.Context, addr string, openBrowser, checkUpdates bool, interval time.Duration) error {
 	key, err := uiKey()
 	if err != nil {
 		return err
@@ -73,7 +73,7 @@ func Serve(ctx context.Context, addr string, openBrowser, autoUpdate bool, inter
 	ctx, quit := context.WithCancel(ctx)
 	defer quit()
 	var updatedTo string
-	if autoUpdate {
+	if checkUpdates {
 		if u, err := newUpdater(); err != nil {
 			log.Printf("updates are off: %v", err)
 		} else {
@@ -197,15 +197,16 @@ func reply(w http.ResponseWriter, code int, v any) {
 }
 
 func replyErr(w http.ResponseWriter, err error) {
-	reply(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	reply(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "needCode": errors.As(err, new(codeError))})
 }
 
 func (u *uiServer) api(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Server, Username, Password, Device, Dir string
-		Autostart                               bool
-		On                                      bool
-		Target, Path                            string
+		Server, Username, Password, Code, Device, Dir string
+		Hash                                          string
+		Autostart                                     bool
+		On                                            bool
+		Target, Path                                  string
 	}
 	if r.Method == http.MethodPost {
 		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil && err != io.EOF {
@@ -224,7 +225,7 @@ func (u *uiServer) api(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/api/setup":
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-		err = u.a.Setup(ctx, body.Server, body.Username, body.Password, body.Device, body.Dir)
+		err = u.a.Setup(ctx, body.Server, body.Username, body.Password, body.Code, body.Device, body.Dir)
 		cancel()
 		if err == nil {
 			if e := installMenuEntry(); e != nil {
@@ -242,6 +243,8 @@ func (u *uiServer) api(w http.ResponseWriter, r *http.Request) {
 		err = setAutostart(body.On)
 	case "/api/signout":
 		err = u.a.SignOut(r.Context())
+	case "/api/update":
+		u.a.InstallUpdate(body.Hash)
 	case "/api/quit":
 		reply(w, http.StatusOK, map[string]string{"status": "ok"})
 		go u.quit()

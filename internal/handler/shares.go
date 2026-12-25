@@ -1,15 +1,20 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -21,6 +26,7 @@ const (
 	shareDrop = "drop"
 
 	maxLabelRunes = 60
+	maxShareDays  = 3650
 )
 
 // access is what a route needs; a share's mode decides which levels it can reach.
@@ -41,6 +47,8 @@ type share struct {
 	Mode    string    `json:"mode"`
 	Label   string    `json:"label"`
 	Created time.Time `json:"created"`
+	// Nil never expires.
+	Expires *time.Time `json:"expires,omitempty"`
 }
 
 // cleanLabel keeps a label to one short line: it is owner-facing bookkeeping, not content.
@@ -56,6 +64,8 @@ func cleanLabel(s string) string {
 	}
 	return strings.TrimSpace(s)
 }
+
+func (sh *share) expired() bool { return sh.Expires != nil && !time.Now().Before(*sh.Expires) }
 
 func (sh *share) canEdit() bool { return sh.Mode == shareEdit }
 
@@ -76,6 +86,50 @@ func (sh *share) refusal() string {
 		return "this link only accepts uploads"
 	}
 	return "this link is view-only"
+}
+
+var errLinkVaultFile = errors.New("this name is reserved for vaults")
+
+// checkLinkFile stops a link's holder swapping the script a vault's owner types a password into.
+// It returns the reader to go on with; a nil src is one that can't be looked at.
+func (s *server) checkLinkFile(r *http.Request, name string, src io.Reader) (io.Reader, error) {
+	sh := shareOf(r)
+	if sh == nil {
+		return src, nil
+	}
+	switch name {
+	case backupKeyName, backupPubName, noBrowserName:
+		return nil, errLinkVaultFile
+	case vaultKeyName, vaultRecoveryName:
+		if !sh.canEdit() {
+			return nil, errLinkVaultFile
+		}
+	case openScriptName, legacyScriptName, windowsScriptName:
+		// A visitor's page adds our own copies to a vault it makes, so those still pass.
+		want, err := fs.ReadFile(s.webFS, "web/static/vault/"+name)
+		if err != nil || src == nil {
+			return nil, errLinkVaultFile
+		}
+		have, err := io.ReadAll(io.LimitReader(src, int64(len(want))+1))
+		if err != nil || !bytes.Equal(have, want) {
+			return nil, errLinkVaultFile
+		}
+		return bytes.NewReader(have), nil
+	}
+	return src, nil
+}
+
+func (s *server) checkLinkMove(r *http.Request, from, to string) error {
+	if shareOf(r) == nil {
+		return nil
+	}
+	f, err := os.Open(from)
+	if err != nil {
+		return nil // the move itself reports what is wrong
+	}
+	defer f.Close()
+	_, err = s.checkLinkFile(r, filepath.Base(to), f)
+	return err
 }
 
 // within reports whether p is base itself or sits inside it. Both must already be cleaned.
@@ -158,7 +212,7 @@ func (s *server) lookupShare(token string) (*share, error) {
 		return nil, err
 	}
 	for i := range shares {
-		if shares[i].Token == token {
+		if shares[i].Token == token && !shares[i].expired() {
 			return &shares[i], nil
 		}
 	}
@@ -212,10 +266,15 @@ func (s *server) sharesHandler(w http.ResponseWriter, r *http.Request) {
 			Path  string `json:"path"`
 			Mode  string `json:"mode"`
 			Label string `json:"label"`
+			Days  int    `json:"days"`
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			jsonErr(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if body.Days < 0 || body.Days > maxShareDays {
+			jsonErr(w, "bad expiry", http.StatusBadRequest)
 			return
 		}
 		if body.Mode != shareView && body.Mode != shareEdit && body.Mode != shareDrop {
@@ -251,6 +310,10 @@ func (s *server) sharesHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		// Labels exist to hand a different link to each person, so every create mints its own.
 		sh := share{Path: clean, Mode: body.Mode, Label: cleanLabel(body.Label), Created: time.Now().UTC()}
+		if body.Days > 0 {
+			end := sh.Created.AddDate(0, 0, body.Days)
+			sh.Expires = &end
+		}
 		buf := make([]byte, 8)
 		if _, err := rand.Read(buf); err != nil {
 			jsonErr(w, "server error", http.StatusInternalServerError)

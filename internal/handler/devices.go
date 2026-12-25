@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ type device struct {
 	Name      string    `json:"name"`
 	TokenHash string    `json:"tokenHash"`
 	Created   time.Time `json:"created"`
+	Login     string    `json:"login,omitempty"`
 }
 
 // DeviceInfo is what the devices command prints; it has no token material to leak.
@@ -53,11 +55,42 @@ func (s *server) deviceFor(r *http.Request) *device {
 		return nil
 	}
 	for i := range devs {
-		if devs[i].TokenHash == want {
+		if devs[i].TokenHash == want && (devs[i].Login == "" || devs[i].Login == loginTag(s.cfg)) {
 			return &devs[i]
 		}
 	}
 	return nil
+}
+
+// dropOldLogins signs out devices from before a password change, which only takes effect on a restart.
+func (s *server) dropOldLogins() {
+	s.devicesMu.Lock()
+	defer s.devicesMu.Unlock()
+	devs, err := s.devicesCache.load(s.cfg.DevicesPath)
+	if err != nil {
+		log.Printf("devices: %v", err)
+		return
+	}
+	login, changed := loginTag(s.cfg), false
+	kept := devs[:0]
+	for _, d := range devs {
+		if d.Login != "" && d.Login != login {
+			log.Printf("signed out %q: the password changed", d.Name)
+			changed = true
+			continue
+		}
+		// Devices from before this check existed can't be judged, so they count from here.
+		changed = changed || d.Login == ""
+		d.Login = login
+		kept = append(kept, d)
+	}
+	if !changed {
+		return
+	}
+	s.devicesCache.forget()
+	if err := writeDevices(s.cfg.DevicesPath, kept); err != nil {
+		log.Printf("devices: %v", err)
+	}
 }
 
 // A device token opens only the sync routes, so a stolen one can't mint links or empty the trash.
@@ -73,6 +106,7 @@ func (s *server) requireDevice(next http.HandlerFunc) http.HandlerFunc {
 
 // syncLoginHandler — POST /api/sync/login. Re-login under a name replaces that device's token.
 func (s *server) syncLoginHandler(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBody)
 	release, ok := s.limiter.Allow(r)
 	if !ok {
 		http.Error(w, "too many attempts, try again later", http.StatusTooManyRequests)
@@ -83,6 +117,7 @@ func (s *server) syncLoginHandler(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Password string `json:"password"`
 		Device   string `json:"device"`
+		Code     string `json:"code"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		jsonErr(w, "bad request", http.StatusBadRequest)
@@ -93,9 +128,10 @@ func (s *server) syncLoginHandler(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, "device name must be 1-64 characters", http.StatusBadRequest)
 		return
 	}
-	if !s.checkCredentials(w, r, body.Username, body.Password) {
+	if !s.checkCredentials(w, r, body.Username, body.Password) || !s.secondStep(w, r, body.Code, false) {
 		return
 	}
+	s.limiter.Reset(r)
 
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -117,7 +153,7 @@ func (s *server) syncLoginHandler(w http.ResponseWriter, r *http.Request) {
 			kept = append(kept, d)
 		}
 	}
-	kept = append(kept, device{Name: name, TokenHash: tokenHash(token), Created: time.Now().UTC()})
+	kept = append(kept, device{Name: name, TokenHash: tokenHash(token), Created: time.Now().UTC(), Login: loginTag(s.cfg)})
 	s.devicesCache.forget()
 	if err := writeDevices(s.cfg.DevicesPath, kept); err != nil {
 		jsonErr(w, "server error", http.StatusInternalServerError)
@@ -180,5 +216,8 @@ func RevokeDevice(cfg *config.Config, name string) error {
 	if len(kept) == len(devs) {
 		return fmt.Errorf("no device named %q", name)
 	}
-	return writeDevices(cfg.DevicesPath, kept)
+	if err := writeDevices(cfg.DevicesPath, kept); err != nil {
+		return err
+	}
+	return ownAsConfig(cfg, cfg.DevicesPath)
 }

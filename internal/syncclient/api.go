@@ -76,6 +76,11 @@ func (a *api) call(ctx context.Context, method, path string, q url.Values, in, o
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+// codeError is a login whose password was right but which still needs an authenticator app code.
+type codeError string
+
+func (e codeError) Error() string { return string(e) }
+
 func statusErr(resp *http.Response) error {
 	if resp.StatusCode < 300 {
 		return nil
@@ -84,10 +89,16 @@ func statusErr(resp *http.Response) error {
 		return errConflict
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	var j struct{ Error string }
+	var j struct {
+		Error    string
+		NeedCode bool
+	}
 	msg := strings.TrimSpace(string(b))
 	if json.Unmarshal(b, &j) == nil && j.Error != "" {
 		msg = j.Error
+	}
+	if j.NeedCode {
+		return codeError(msg)
 	}
 	if resp.StatusCode == http.StatusUnauthorized && resp.Request.URL.Path != "/api/sync/login" {
 		return errUnauthorized
@@ -98,9 +109,9 @@ func statusErr(resp *http.Response) error {
 	return errors.New(msg)
 }
 
-func (a *api) login(ctx context.Context, username, password, device string) (string, error) {
+func (a *api) login(ctx context.Context, username, password, code, device string) (string, error) {
 	var out struct{ Token string }
-	in := map[string]string{"username": username, "password": password, "device": device}
+	in := map[string]string{"username": username, "password": password, "code": code, "device": device}
 	if err := a.call(ctx, http.MethodPost, "/api/sync/login", nil, in, &out); err != nil {
 		return "", err
 	}

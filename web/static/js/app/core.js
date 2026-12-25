@@ -52,6 +52,7 @@ const state = {
   inMount: false, // current folder lives in a connected bucket
   inVault: false, // current folder is an encrypted vault, or a folder inside one
   vaultRoot: null, // path of that vault's own folder — the only part of it the server knows
+  unlockOff: false, // the current folder's vault may only be opened from the filesystem
   backup: null, // { root, publicKey } of the backup vault the current folder is in
   pendingVaultPath: null, // deep link into a locked vault, reopened once it unlocks
   share: null, // { root, name, mode } when this page was opened through a share link

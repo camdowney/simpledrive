@@ -101,18 +101,23 @@ const renderVaultLocked = (container) => {
   panel.innerHTML = `
     <div class="icon">🔒</div>
     <p class="vault-locked-title">This folder is encrypted</p>
-    <form class="vault-unlock-form" autocomplete="off">
+    <p class="${state.unlockOff ? "" : "hidden"}">Browser unlock is off</p>
+    <form class="vault-unlock-form ${state.unlockOff ? "hidden" : ""}" autocomplete="off">
       <input type="password" id="vault-pass" placeholder="Password or recovery code"
              autocomplete="current-password" />
       <button class="btn btn-primary btn-lg" type="submit">Unlock</button>
     </form>
     <p class="vault-error hidden" id="vault-error"></p>
-    <button type="button" class="btn btn-ghost" id="vault-locked-script">Open without SimpleDrive</button>`
+    <button type="button" class="btn btn-ghost" id="vault-locked-script">Open without SimpleDrive</button>
+    <button type="button" class="btn btn-ghost" id="vault-unlock-mode">${unlockModeLabel()}</button>`
   container.replaceChildren(panel)
 
   const script = panel.querySelector("#vault-locked-script")
   script.classList.toggle("hidden", !!state.share)
   script.addEventListener("click", () => showVaultScript(state.vaultRoot))
+  const mode = panel.querySelector("#vault-unlock-mode")
+  mode.classList.toggle("hidden", !!state.share)
+  mode.addEventListener("click", () => toggleBrowserUnlock(state.vaultRoot))
   const input = panel.querySelector("#vault-pass")
   const err = panel.querySelector("#vault-error")
   // Someone who just locked a vault on a phone wants the keyboard gone, not thrown straight back.
@@ -457,35 +462,136 @@ const saveVaultFile = async (entry) => {
 const doLogin = async () => {
   const username = document.getElementById("username-input").value
   const pw = document.getElementById("password-input").value
+  const codeBox = document.getElementById("login-code")
+  const codeInp = document.getElementById("code-input")
+  const remember = document.getElementById("remember-input").checked
   const errEl = document.getElementById("login-error")
   errEl.style.display = "none"
   try {
     const res = await fetch("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password: pw }),
+      body: JSON.stringify({ username, password: pw, code: codeInp.value, remember }),
     })
     if (res.status === 429) {
       errEl.textContent = "Too many attempts. Try again later."
       errEl.style.display = "block"
       return
     }
+    const body = await res.json().catch(() => null)
+    if (body?.needCode) {
+      const asked = !codeBox.classList.contains("hidden")
+      codeBox.classList.remove("hidden")
+      codeInp.select()
+      if (asked) {
+        errEl.textContent = codeInp.value ? "That code didn't work." : "Enter the code."
+        errEl.style.display = "block"
+      }
+      return
+    }
     if (!res.ok) {
-      errEl.textContent = "Invalid username or password."
+      errEl.textContent =
+        res.status === 500 ? body?.error || "Server error." : "Invalid username or password."
       errEl.style.display = "block"
       return
     }
-    document.getElementById("password-input").value = ""
+    document.getElementById("password-input").value = codeInp.value = ""
+    codeBox.classList.add("hidden")
     showApp()
     await handleHashNavigation({ pushHash: false })
     ensureView()
     syncPrefsFromServer()
     syncTagsFromServer()
+    syncTwoFactor()
     startJobPolling() // signing in mid-conversion still has to pick the panel back up
   } catch {
     errEl.textContent = "Connection error."
     errEl.style.display = "block"
   }
+}
+
+// ─── Two-factor setup ─────────────────────────────────────────────────────────
+
+const showTwoFactorButton = (show) =>
+  document.querySelectorAll(".js-2fa").forEach((el) => el.classList.toggle("hidden", !show))
+
+const syncTwoFactor = async () => {
+  try {
+    const res = await api("GET", "/api/2fa")
+    if (res) showTwoFactorButton(!res.on)
+  } catch {}
+}
+
+const twoFactorStep = ({ html, field, okLabel, send }) => {
+  const close = showExtraModal({
+    title: "Set up 2FA",
+    extraHtml: `${html}<p class="vault-error hidden" id="twofa-error"></p>`,
+    okLabel,
+    onOk: async () => {
+      const ok = document.getElementById("modal-ok")
+      const err = document.getElementById("twofa-error")
+      if (ok.disabled) return
+      ok.disabled = true
+      err.classList.add("hidden")
+      try {
+        const next = await send(document.getElementById(field).value)
+        close()
+        next?.()
+      } catch (e) {
+        err.textContent = e.message
+        err.classList.remove("hidden")
+        document.getElementById(field).select()
+        ok.disabled = false
+      }
+    },
+  })
+  document.getElementById(field).focus()
+}
+
+const showTwoFactorSetup = () =>
+  twoFactorStep({
+    html: `<input type="password" id="twofa-password" class="modal-text-input"
+      placeholder="Password" autocomplete="current-password" />`,
+    field: "twofa-password",
+    okLabel: "Next",
+    send: async (password) => {
+      const key = await api("POST", "/api/2fa/start", { password })
+      return key && (() => showTwoFactorKey(password, key))
+    },
+  })
+
+const showTwoFactorKey = (password, { secret, qr }) => {
+  twoFactorStep({
+    html: `
+      <p class="modal-note">Scan with your authenticator app, or paste in the key.</p>
+      <img class="twofa-qr" src="data:image/png;base64,${esc(qr)}" alt="QR code" />
+      ${copyBoxHtml("twofa-key", secret)}
+      <input id="twofa-code" class="modal-text-input" placeholder="Code from the app"
+        inputmode="numeric" autocomplete="one-time-code" />`,
+    field: "twofa-code",
+    okLabel: "Turn on",
+    send: async (code) => {
+      const res = await api("POST", "/api/2fa/enable", { password, secret, code })
+      return res && (() => showBackupCodes(res.codes))
+    },
+  })
+  wireCopyBoxes()
+}
+
+const showBackupCodes = (codes) => {
+  showTwoFactorButton(false)
+  const close = showExtraModal({
+    title: "2FA is on",
+    extraHtml: `
+      <p class="modal-note">Print these backup codes. Each works once if you lose your phone.</p>
+      ${copyBoxHtml("twofa-codes", codes.join("\n"))}`,
+    okLabel: "I saved them",
+    closeOnly: true,
+    okClass: "btn btn-primary",
+    dismissible: false,
+    onOk: () => close(),
+  })
+  wireCopyBoxes()
 }
 
 // ─── Drop box ─────────────────────────────────────────────────────────────────

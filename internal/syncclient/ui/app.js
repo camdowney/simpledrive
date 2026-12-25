@@ -9,7 +9,8 @@ const post = async (path, body = {}) => {
     body: JSON.stringify(body),
   })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.error || res.statusText)
+  if (!res.ok)
+    throw Object.assign(new Error(data.error || res.statusText), { needCode: data.needCode })
   return data
 }
 
@@ -158,7 +159,11 @@ const renderMain = (s) => {
   $("pause").textContent = s.state === "paused" ? "Resume" : "Pause"
   $("sync-now").disabled = s.state === "paused"
   $("autostart").checked = s.autostart
-  $("version").textContent = `Version ${s.version}. Updates itself to match your drive's server.`
+  $("version").textContent = `Version ${s.version}.`
+  $("update").hidden = !s.update
+  if (s.update) $("update-text").textContent = `Version ${s.update.version} is ready.`
+  $("install").disabled = !!s.installing
+  $("install").textContent = s.installing ? "Installing…" : "Install"
   $("update-note").textContent = s.updateNote || ""
   $("update-note").hidden = !s.updateNote
   renderEvents(s.events)
@@ -257,15 +262,22 @@ $("setup").onsubmit = async (ev) => {
       server: f.server.value,
       username: f.username.value,
       password: f.password.value,
+      code: f.code.value,
       device: f.device.value,
       dir: f.dir.value,
       autostart: f.autostart.checked,
     })
-    f.password.value = ""
+    f.password.value = f.code.value = ""
+    $("code-field").hidden = true
     editing = reloginMode = false
   } catch (err) {
-    $("setup-error").textContent = err.message
-    $("setup-error").hidden = false
+    if (err.needCode && $("code-field").hidden) {
+      $("code-field").hidden = false
+    } else {
+      $("setup-error").textContent = err.message
+      $("setup-error").hidden = false
+    }
+    if (err.needCode) f.code.select()
   } finally {
     btn.disabled = false
     btn.textContent = "Start syncing"
@@ -286,6 +298,11 @@ act("open-folder", () => post("/api/open", { target: "folder" }))
 act("open-drive", () => post("/api/open", { target: "drive" }))
 $("autostart").onchange = (ev) =>
   post("/api/autostart", { on: ev.target.checked }).catch((e) => alert(e.message))
+
+$("install").onclick = () => {
+  $("install").disabled = true
+  post("/api/update", { hash: status.update.hash }).catch((e) => alert(e.message))
+}
 
 $("relogin").onclick = () => {
   reloginMode = true

@@ -32,6 +32,20 @@ const lockBackupVault = (message) => {
   if (message) toast(message)
 }
 
+const unlockModeLabel = () => `Turn ${state.unlockOff ? "on" : "off"} browser unlock`
+
+const toggleBrowserUnlock = async (root) => {
+  const on = state.unlockOff
+  try {
+    await api("POST", "/api/vault/browser-unlock", { path: root, on })
+    if (!on && BackupVault.isOpen(root)) lockBackupVault()
+    noteFilesChanged()
+    await navigate(state.currentPath, { pushHash: false })
+  } catch (e) {
+    toast(e.message, true)
+  }
+}
+
 // ─── Bar ──────────────────────────────────────────────────────────────────────
 
 const renderBackupBar = () => {
@@ -40,11 +54,21 @@ const renderBackupBar = () => {
   if (!state.backup) return
   const unlocked = backupUnlocked()
   bar.classList.toggle("vault-bar-grid", state.viewMode === "grid")
-  document.getElementById("backup-state").textContent = unlocked ? "Unlocked" : "Locked"
+  document.getElementById("backup-state").textContent = unlocked
+    ? "Unlocked"
+    : state.unlockOff
+      ? "Script only"
+      : "Locked"
   document
     .getElementById("backup-state-icon")
     .setAttribute("href", unlocked ? "#icon-unlock" : "#icon-lock")
-  document.getElementById("backup-lock-btn").textContent = unlocked ? "Lock" : "Unlock"
+  const lockBtn = document.getElementById("backup-lock-btn")
+  lockBtn.textContent = unlocked ? "Lock" : "Unlock"
+  lockBtn.classList.toggle("hidden", state.unlockOff && !unlocked)
+  // Both ask for the passcode, which is what turning browser unlock off is meant to prevent.
+  for (const id of ["backup-passcode-btn", "backup-recovery-btn"])
+    document.getElementById(id).classList.toggle("hidden", state.unlockOff)
+  document.getElementById("backup-unlock-mode-btn").textContent = unlockModeLabel()
 
   const own = unlocked && BackupVault.recipient()
   const note = document.getElementById("backup-note")
@@ -57,8 +81,7 @@ const renderBackupBar = () => {
     problem = "backup-vault.pub is missing or damaged. Unlock the vault to see its public key."
   note.textContent = problem
   note.classList.toggle("hidden", !problem)
-  for (const id of ["backup-key-btn", "backup-more-btn"])
-    document.getElementById(id).classList.toggle("hidden", !!state.share)
+  document.getElementById("backup-more-btn").classList.toggle("hidden", !!state.share)
 }
 
 const withPasscode = ({ title, note = "", okLabel, onPass }) => {
@@ -98,6 +121,7 @@ const showBackupError = (msg) => {
 }
 
 const unlockBackupVault = (then) => {
+  if (state.unlockOff) return toast("Browser unlock is off for this vault", true)
   const { root } = state.backup
   withPasscode({
     title: `Unlock “${baseName(root)}”`,
@@ -626,6 +650,7 @@ const wireBackupVault = () => {
   on("backup-key-btn", showPublicKey)
   on("backup-passcode-btn", showChangePasscode)
   on("backup-recovery-btn", showRecoveryKey)
+  on("backup-unlock-mode-btn", () => toggleBrowserUnlock(state.backup.root))
   on("backup-script-btn", () => showVaultScript(state.backup.root))
   on("vault-script-btn", () => showVaultScript(state.vaultRoot))
   const more = document.getElementById("backup-more")

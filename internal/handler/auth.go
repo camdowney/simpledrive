@@ -9,8 +9,11 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-func (s *server) loginHandler(w http.ResponseWriter, r *http.Request) {
+// maxLoginBody caps what someone with no account can make the server hold in memory.
+const maxLoginBody = 16 << 10
 
+func (s *server) loginHandler(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBody)
 	release, ok := s.limiter.Allow(r)
 	if !ok {
 		http.Error(w, "too many attempts, try again later", http.StatusTooManyRequests)
@@ -21,37 +24,43 @@ func (s *server) loginHandler(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		Code     string `json:"code"`
+		Remember bool   `json:"remember"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
 
-	if !s.checkCredentials(w, r, body.Username, body.Password) {
+	if !s.checkCredentials(w, r, body.Username, body.Password) || !s.secondStep(w, r, body.Code, body.Remember) {
 		return
 	}
-	token, err := s.sessions.Create()
+	s.limiter.Reset(r)
+	token, expires, err := s.sessions.Create()
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 
-	s.setSessionCookies(w, r, token, time.Now().Add(time.Duration(s.cfg.SessionHours)*time.Hour))
+	s.setSessionCookies(w, r, token, expires)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// checkCredentials answers a wrong login itself; the caller has already passed the rate limiter.
+// The caller resets the limiter, after the second step: a known password mustn't buy code guesses.
 func (s *server) checkCredentials(w http.ResponseWriter, r *http.Request, username, password string) bool {
 	// Always run bcrypt (even on username mismatch) so timing hides which field was wrong.
 	userOK := subtle.ConstantTimeCompare([]byte(username), []byte(s.cfg.Username)) == 1
-	passOK := bcrypt.CompareHashAndPassword([]byte(s.cfg.PasswordHash), []byte(password)) == nil
+	passOK := s.passwordOK(password)
 	if !userOK || !passOK {
 		s.limiter.RecordFail(r)
 		http.Error(w, "invalid username or password", http.StatusUnauthorized)
 		return false
 	}
-	s.limiter.Reset(r)
 	return true
+}
+
+func (s *server) passwordOK(password string) bool {
+	return bcrypt.CompareHashAndPassword([]byte(s.cfg.PasswordHash), []byte(password)) == nil
 }
 
 func (s *server) setSessionCookies(w http.ResponseWriter, r *http.Request, token string, expires time.Time) {

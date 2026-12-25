@@ -529,6 +529,17 @@
         <circle cx="12" cy="19" r="1" />
       </symbol>
       <symbol
+        id="icon-shield"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      </symbol>
+      <symbol
         id="icon-lock"
         viewBox="0 0 24 24"
         fill="none"
@@ -574,6 +585,20 @@
             placeholder="Password"
             autocomplete="current-password"
           />
+          <div id="login-code" class="hidden">
+            <input
+              type="text"
+              id="code-input"
+              name="code"
+              placeholder="Authenticator code"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+            />
+            <label class="login-remember">
+              <input type="checkbox" id="remember-input" />
+              Remember this browser for 30 days
+            </label>
+          </div>
           <button
             type="submit"
             class="btn btn-primary btn-lg"
@@ -616,6 +641,12 @@
             Drive
           </a>
           <div class="header-actions">
+            <button class="btn btn-ghost js-2fa hidden" title="Set up 2FA" aria-label="Set up 2FA">
+              <svg class="btn-icon" aria-hidden="true">
+                <use href="#icon-shield" />
+              </svg>
+              <span class="btn-label">Set up 2FA</span>
+            </button>
             <button class="btn btn-ghost js-storage" title="Storage" aria-label="Storage">
               <svg class="btn-icon" aria-hidden="true">
                 <use href="#icon-hard-drive" />
@@ -687,6 +718,12 @@
             </button>
           </div>
           <div class="header-actions breadcrumb-actions">
+            <button class="btn btn-ghost js-2fa hidden" title="Set up 2FA" aria-label="Set up 2FA">
+              <svg class="btn-icon" aria-hidden="true">
+                <use href="#icon-shield" />
+              </svg>
+              <span class="btn-label">Set up 2FA</span>
+            </button>
             <button class="btn btn-ghost js-storage" title="Storage" aria-label="Storage">
               <svg class="btn-icon" aria-hidden="true">
                 <use href="#icon-hard-drive" />
@@ -958,15 +995,16 @@
                 </svg>
                 <span>Backup vault · <span id="backup-state">Locked</span></span>
               </span>
-              <button class="btn btn-ghost vault-bar-push" id="backup-key-btn">Public key</button>
-              <span class="backup-more-wrap">
+              <span class="backup-more-wrap vault-bar-push">
                 <button class="btn btn-ghost" id="backup-more-btn" aria-controls="backup-more">
                   More
                 </button>
                 <span class="backup-more popover" id="backup-more">
+                  <button class="popover-item" id="backup-key-btn">Public key</button>
                   <button class="popover-item" id="backup-script-btn">Open script</button>
                   <button class="popover-item" id="backup-passcode-btn">Change passcode</button>
                   <button class="popover-item" id="backup-recovery-btn">Recovery key</button>
+                  <button class="popover-item" id="backup-unlock-mode-btn"></button>
                 </span>
               </span>
               <button class="btn btn-secondary" id="backup-lock-btn">Unlock</button>

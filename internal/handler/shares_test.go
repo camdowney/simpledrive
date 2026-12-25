@@ -203,7 +203,7 @@ func TestShareInfoDescribesTheLink(t *testing.T) {
 
 func TestShareInfoWorksWhileSignedIn(t *testing.T) {
 	s, sh := sharedServer(t, shareView)
-	token, err := s.sessions.Create()
+	token, _, err := s.sessions.Create()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +325,7 @@ func TestShareEntrySetsCookieAndRejectsBadToken(t *testing.T) {
 
 func TestOwnerSessionIgnoresShareScope(t *testing.T) {
 	s, _ := sharedServer(t, shareView)
-	token, err := s.sessions.Create()
+	token, _, err := s.sessions.Create()
 	if err != nil {
 		t.Fatal(err)
 	}

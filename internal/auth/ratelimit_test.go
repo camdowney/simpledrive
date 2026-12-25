@@ -128,3 +128,16 @@ func TestSuccessfulLoginFreesItsSlot(t *testing.T) {
 		release()
 	}
 }
+
+func TestIPv6NeighboursShareTheLimit(t *testing.T) {
+	r := NewRateLimiter()
+	for i := 0; i < maxFails; i++ {
+		r.RecordFail(req("127.0.0.1:1", "X-Forwarded-For", "2001:db8::"+string(rune('1'+i))))
+	}
+	if _, ok := r.Allow(req("127.0.0.1:1", "X-Forwarded-For", "2001:db8::ffff")); ok {
+		t.Fatal("a new address in the same /64 bought another round of guesses")
+	}
+	if _, ok := r.Allow(req("127.0.0.1:1", "X-Forwarded-For", "2001:db8:0:1::1")); !ok {
+		t.Fatal("a different /64 was locked out too")
+	}
+}
