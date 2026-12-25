@@ -151,12 +151,8 @@ const showBackupVaultCreate = () => {
     title: "New backup vault",
     extraHtml: `
       <p class="modal-note">
-        Your backup script can add files using a public key, but only your passcode opens them.
-      </p>
-      <p class="modal-note">
-        <strong>File and folder names stay readable</strong>, on purpose: your backup script can
-        delete old backups by name and date without unlocking anything. What is inside the files is
-        encrypted.
+        Files are encrypted, but <strong>names stay readable</strong> so your backup script can
+        delete old ones.
       </p>
       <input id="backup-name" class="modal-text-input" placeholder="Folder name" />
       ${
@@ -168,8 +164,7 @@ const showBackupVaultCreate = () => {
       }
       ${newPasscodeHtml}
       <p class="modal-note">
-        The passcode can't be reset, and the key it protects is copied along with your backups, so
-        it has to be strong.
+        The passcode can't be reset.
       </p>`,
     okLabel: "Create backup vault",
     onOk: async () => {
@@ -229,12 +224,11 @@ const wireCopyBoxes = () => {
 
 const publicKeyHtml = (publicKey) => `
   <p class="modal-note">
-    Your backup script encrypts with this public key. It is safe to share: it can't open anything.
+    For your backup script. Safe to share: it can't open anything.
   </p>
   ${copyBoxHtml("backup-pub", publicKey)}
   <p class="modal-note">
-    Write to a name ending in .tmp and rename it when it is finished, so a half-written backup is
-    never listed:
+    To add a file (.tmp hides it until it's complete):
   </p>
   ${copyBoxHtml("backup-cmd", `age -r ${publicKey} -o NAME.age.tmp NAME && mv NAME.age.tmp NAME.age`)}`
 
@@ -265,8 +259,8 @@ const downloadRecoveryKey = async (dir, passcode) =>
 
 const RECOVERY_NOTE = `
   <p class="modal-note">
-    The recovery key opens every backup in this vault <strong>without the passcode</strong>. Keep it
-    somewhere safe and offline, never in your Drive or next to the backups.
+    The recovery key opens this vault <strong>without the passcode</strong>. Keep it offline, not
+    in your Drive.
   </p>`
 
 const showBackupCreated = (dir, publicKey, passcode) => {
@@ -279,7 +273,7 @@ const showBackupCreated = (dir, publicKey, passcode) => {
         Download recovery key
       </button>
       <p class="modal-note backup-last-note">
-        If you lose both the passcode and the recovery key, nobody can open these backups.
+        Lose both the passcode and this key, and the backups can't be opened.
       </p>`,
     okLabel: "Done",
     closeOnly: true,
@@ -310,12 +304,8 @@ const showChangePasscode = () => {
     title: "Change passcode",
     extraHtml: `
       <p class="modal-note">
-        Only the vault's key file is re-encrypted; your backups stay as they are.
-      </p>
-      <p class="modal-note">
-        <strong>Older copies still open with the old passcode.</strong> Any copy of
-        backup-vault.key.age in your cloud, SSD or other backups keeps the passcode it had. If
-        someone may know the old one, delete those copies too.
+        <strong>Older copies of backup-vault.key.age still open with the old passcode.</strong>
+        Delete them if someone may know it.
       </p>
       <input type="password" id="backup-pass" class="modal-text-input"
              placeholder="Current passcode" autocomplete="current-password" />
@@ -364,13 +354,12 @@ const showVaultScript = async (dir) => {
     title: "Open without SimpleDrive",
     extraHtml: `
       <p class="modal-note">
-        open-vault.sh sits inside the vault, so every copy of the folder can be opened without
-        SimpleDrive. In a terminal in the vault's folder, run:
+        In a terminal in the vault's folder, run:
       </p>
       ${copyBoxHtml("script-cmd", OPEN_COMMAND)}
       <p class="modal-note">
         ${SCRIPT_STATE[info.state]}
-        ${info.legacy ? "Adding it moves the older recover.sh to the trash." : ""}
+        ${info.legacy ? "This moves the old recover.sh to the trash." : ""}
       </p>`,
     okLabel: needed ? (info.state === "missing" ? "Add script" : "Update script") : "Done",
     closeOnly: !needed,
