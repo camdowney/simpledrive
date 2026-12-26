@@ -212,10 +212,19 @@ any copy of the vault's folder on Linux, run:
 bash open-vault.sh
 ```
 
-It asks for the password once, lists the files, and opens all of them or those
-matching a name into a new private folder in your home folder. It needs only the
-`age` command, and offers to install it if it is missing. Other options:
+It asks for the password once and opens the files in a folder that is kept in memory.
+Press Enter in the terminal, or close it, and the folder is gone. It needs only the `age`
+command, and offers to install it if it is missing.
 
+- **Adding files:** drop them into a backup vault's folder. Each one is encrypted, then moves
+  to "Already in the vault (read-only)". Add files to a regular vault in SimpleDrive.
+- **Files already in a vault are read-only** there. Copy one out to edit it.
+- **Large vaults:** if the files don't fit in memory, it asks which ones to open, and can save
+  them in your home folder instead.
+
+Other options:
+
+- `bash open-vault.sh --all` saves decrypted copies in your home folder instead.
 - `bash open-vault.sh --recovery` uses the recovery code instead of the password.
 - `bash open-vault.sh --list` only lists the files.
 

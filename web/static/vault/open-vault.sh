@@ -8,15 +8,18 @@ usage() {
   cat <<'EOF'
 Usage: bash open-vault.sh [options] [name]
 
-Asks for the vault's passcode, lists its files, and opens decrypted copies in a new
-folder in your home folder. The vault itself is never changed.
+Asks for the vault's passcode and opens its files, read-only, in a folder that is kept in
+memory and disappears when you close it. Files dropped into a backup vault's folder are
+encrypted and added to the vault. Nothing already in a vault is ever changed.
 
-  name           open only the files whose name contains this, e.g. 20261224 or "*.pdf"
-  --all          open everything without asking
+These save decrypted copies in a new folder in your home folder instead:
+  name           only the files whose name contains this, e.g. 20261224 or "*.pdf"
+  --all          everything, without asking
+  --to FOLDER    in a new folder inside FOLDER
+
   --list         list the files and stop
   --recovery     use the recovery code instead of the password
   --key FILE     use a downloaded recovery key file instead of the passcode
-  --to FOLDER    put the opened files in a new folder inside FOLDER
 EOF
 }
 
@@ -28,6 +31,7 @@ die() {
 secret=passcode
 key_file=
 parent=$HOME
+to_disk=
 mode=ask
 filter=
 while [ $# -gt 0 ]; do
@@ -38,7 +42,7 @@ while [ $# -gt 0 ]; do
   --recovery) secret=recovery ;;
   --key | --to)
     [ $# -gt 1 ] || die "$1 needs a value."
-    if [ "$1" = --key ]; then secret="file" key_file=$2; else parent=$2; fi
+    if [ "$1" = --key ]; then secret="file" key_file=$2; else parent=$2 to_disk=1; fi
     shift
     ;;
   -*) usage >&2 && exit 2 ;;
@@ -123,6 +127,7 @@ or download it from https://github.com/FiloSottile/age/releases"
 command -v age >/dev/null 2>&1 || install_age
 
 # From here on: files are private to this user, and a crash leaves no memory dump behind.
+user_umask=$(umask)
 umask 077
 ulimit -c 0
 
@@ -443,6 +448,10 @@ open_files() {
   local want=$1 i file target reason opened=0 failed=0
   for ((i = 0; i < ${#paths[@]}; i++)); do
     [ -z "$want" ] || matches "${names[i]}" "$want" || continue
+    if [ -n "$in_memory" ] && [ -n "${loaded[${paths[i]}]:-}" ]; then
+      opened=$((opened + 1))
+      continue
+    fi
     make_out
     file=$here/${paths[i]}
     printf '  %s\n' "$(show "${names[i]}")"
@@ -455,6 +464,10 @@ open_files() {
       target=$(free_name "$out/${names[i]}")
       if mv -- "$part" "$target"; then
         touch -r "$file" "$target" 2>/dev/null
+        if [ -n "$in_memory" ]; then
+          loaded[${paths[i]}]=1
+          chmod 400 "$target"
+        fi
         opened=$((opened + 1))
         continue
       fi
@@ -475,7 +488,7 @@ open_files() {
   echo
   echo "Opened $opened file(s)."
   [ $failed = 0 ] || echo "$failed file(s) could NOT be opened. See SKIPPED above."
-  [ -z "$out" ] || printf 'They are in: %s\n' "$out"
+  [ -z "$out" ] || [ -n "$in_memory" ] || printf 'They are in: %s\n' "$out"
   [ $failed = 0 ]
 }
 
@@ -502,27 +515,371 @@ offer_delete() {
   esac
 }
 
+# ── In memory ────────────────────────────────────────────────────────────────
+
+in_memory= # set while files are being opened into memory rather than onto the disk
+mem_root=  # private folder in memory, removed on the way out
+mem_out=   # the folder inside it that the user sees
+mem_in=    # where opened files go: a locked folder in mem_out, or all of it for a regular vault
+mem_in_id=
+watching=
+lost=()    # what closing now would throw away
+pending=0  # files still arriving
+taken_from= # where the file now being added was dropped
+retry=
+
+# Prints the roomiest folder that lives in memory, if this system has one.
+memory_dir() {
+  local dir free best='' most=0
+  [ "${BASH_VERSINFO[0]}" -ge 5 ] || [ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 4.4 ] || return 1
+  [ -r /proc/meminfo ] && find / -maxdepth 0 -printf '' 2>/dev/null || return 1
+  for dir in /dev/shm "${XDG_RUNTIME_DIR:-}"; do
+    [ -n "$dir" ] && [ -w "$dir" ] && [ "$(stat -f -c %T "$dir" 2>/dev/null)" = tmpfs ] || continue
+    free=$(df -Pk "$dir" | awk 'NR == 2 { print $4 }')
+    [ "${free:-0}" -gt "$most" ] && most=$free best=$dir
+  done
+  [ -n "$best" ] && printf '%s' "$best"
+}
+
+# Half of what is free, so that opening a vault can't starve the rest of the computer.
+memory_room() {
+  { df -Pk "$mem_root"; cat /proc/meminfo; } | awk '
+    NR == 2 { room = $4 * 0.9 }
+    $1 == "MemAvailable:" && $2 / 2 < room { room = $2 / 2 }
+    END { printf "%.0f", room * 1024 }'
+}
+
+size_matching() {
+  local i total=0
+  for ((i = 0; i < ${#paths[@]}; i++)); do
+    [ -f "$here/${paths[i]}" ] && [ -z "${loaded[${paths[i]}]:-}" ] || continue
+    [ -z "$1" ] || matches "${names[i]}" "$1" || continue
+    total=$((total + $(size_of "$here/${paths[i]}")))
+  done
+  printf '%s' "$total"
+}
+
+stamp() { find "$1" -maxdepth 0 -printf '%s %T@' 2>/dev/null; }
+
+# Locked folders make the file manager itself refuse to delete, replace or rename anything.
+unlock_folder() { find "$mem_in" -type d -exec chmod 700 {} + 2>/dev/null; }
+lock_folder() { find "$mem_in" -depth -type d -exec chmod 500 {} + 2>/dev/null; }
+
+being_written() {
+  local fd
+  while IFS= read -r -d '' fd; do
+    # The last octal digit of the flags is the access mode: 1 and 2 can write.
+    grep -q '^flags:.*[12]$' "${fd/\/fd\///fdinfo/}" 2>/dev/null && return 0
+  done < <(find -L /proc/[0-9]*/fd -maxdepth 1 -samefile "$1" -print0 2>/dev/null)
+  return 1
+}
+
+# Prints a free name for a new file. The vault's own files must never be shadowed or replaced.
+free_sealed_name() {
+  local rel=$1 dir='' stem ext='' n=2 try
+  case $rel in */*) dir=${rel%/*}/ ;; esac
+  stem=${rel##*/}
+  try=$stem
+  case $stem in ?*.*) ext=.${stem##*.} stem=${stem%.*} ;; esac
+  while [ -e "$here/$dir$try.age" ] || [ -L "$here/$dir$try.age" ] ||
+    case $try in backup-vault.key | vault.key | vault.recovery | index | index.previous) ;; *) false ;; esac; do
+    try="$stem ($n)$ext"
+    n=$((n + 1))
+  done
+  printf '%s' "$dir$try.age"
+}
+
+# Puts a file that was being added back where it was dropped.
+release() {
+  [ -n "$taken_from" ] || return 0
+  mkdir -p "$(dirname "$taken_from")"
+  [ ! -e "$mem_root/adding" ] || mv -n -- "$mem_root/adding" "$(free_name "$taken_from")"
+  taken_from=
+}
+
+# seal FILE STAMP: encrypts FILE into the vault, and proves it opens before it gets its name.
+seal() {
+  local file=$1 was=$2 rel=${1#"$mem_out"/} from=$mem_root/adding target tmp err
+  # Taken away first, so that saving the same name again makes a new file instead of being lost.
+  taken_from=$file
+  mv -T -- "$file" "$from" 2>/dev/null || { taken_from='' && return 2; }
+  if [ "$(stamp "$from")" != "$was" ]; then
+    release
+    return 2
+  fi
+  target=$here/$(free_sealed_name "$rel")
+  tmp=$target.$$.tmp
+  # Without this check, a vault on an unplugged disk would be recreated as an ordinary folder.
+  if [ ! -f "$here/backup-vault.key.age" ]; then
+    err="the vault's folder is gone"
+  elif err=$({
+    umask "$user_umask"
+    mkdir -p "$(dirname "$target")" &&
+      age -e -i <(printf '%s\n' "$key") <"$from" >"$tmp"
+  } 2>&1); then
+    err="the encrypted copy didn't match"
+    if decrypt "$tmp" 2>/dev/null | cmp -s - "$from"; then
+      sync "$tmp" 2>/dev/null
+      err="it could not be saved"
+      mv -n -- "$tmp" "$target"
+      if [ ! -e "$tmp" ] && [ -f "$target" ]; then
+        taken_from=
+        rel=${target#"$here"/}
+        rel=${rel%.age}
+        unlock_folder
+        mkdir -p "$(dirname "$mem_in/$rel")" && target=$(free_name "$mem_in/$rel") &&
+          mv -n -- "$from" "$target" && chmod 400 "$target"
+        lock_folder
+        printf '  Added to the vault: %s\n' "$(show "$rel")"
+        return 0
+      fi
+    fi
+  fi
+  rm -f -- "$tmp" 2>/dev/null
+  release
+  printf '  NOT added: %s (%s)\n' "$(show "$rel")" "$(show "${err%%$'\n'*}")"
+  return 1
+}
+
+downloading() {
+  [ -n "$(find "$mem_out" \( -name '*.part' -o -name '*.crdownload' \) -print -quit 2>/dev/null)" ]
+}
+
+notice() {
+  [ -z "${noticed[$1]:-}" ] || return 0
+  noticed[$1]=1
+  printf '  %s: %s\n' "$(show "${1#"$mem_out"/}")" "$2"
+}
+
+# The locked folder can still be renamed. Its files must not be mistaken for new ones.
+restore_folder() {
+  local moved
+  [ ! -d "$mem_in" ] || return 0
+  moved=$(find "$mem_out" -maxdepth 1 -inum "$mem_in_id" 2>/dev/null)
+  if [ -n "$moved" ]; then mv -T -- "$moved" "$mem_in"; else mkdir -p "$mem_in" && lock_folder; fi
+  mem_in_id=$(find "$mem_in" -maxdepth 0 -printf '%i')
+}
+
+# Clears the empty folders that added files leave behind, but not in the middle of a copy.
+tidy() {
+  local dir
+  for dir in "$mem_out"/*/; do
+    [ "$dir" = "$mem_in/" ] || [ -L "${dir%/}" ] ||
+      find "$dir" -depth -type d -empty -mmin +0.2 -delete 2>/dev/null
+  done
+}
+
+# scan [final]: takes in whatever has finished arriving, and notes what closing would lose.
+scan() {
+  local final=${1:-} type size time file now
+  pending=0 lost=()
+  [ $kind = backup ] || return 0
+  restore_folder
+  while IFS= read -r -d '' type && IFS= read -r -d '' size && IFS= read -r -d '' time &&
+    IFS= read -r -d '' file; do
+    now="$size $time"
+    if [ "$type" != f ]; then
+      notice "$file" "links and special files aren't added."
+      lost+=("$file")
+      continue
+    fi
+    case ${file##*/} in
+    .goutputstream-* | .~lock.*'#' | .fuse_hidden* | .directory) continue ;;
+    *.part | *.crdownload | *.tmp)
+      lost+=("$file")
+      continue
+      ;;
+    esac
+    # Browsers hold the final name with an empty file until the download is complete.
+    if [ "$size" = 0 ] && { [ -z "$final" ] || downloading; }; then continue; fi
+    if [ "${arriving[$file]:-}" != "$now" ]; then
+      arriving[$file]=$now
+      pending=$((pending + 1)) progress=1
+      continue
+    fi
+    if being_written "$file"; then
+      pending=$((pending + 1))
+      lost+=("$file")
+      continue
+    fi
+    if [ "${failed_at[$file]:-}" = "$now" ] && [ -z "$retry" ]; then
+      lost+=("$file")
+      continue
+    fi
+    seal "$file" "$now"
+    case $? in
+    1) failed_at[$file]=$now lost+=("$file") ;;
+    2) pending=$((pending + 1)) progress=1 ;;
+    esac
+  done < <(find "$mem_out" -mindepth 1 -inum "$mem_in_id" -prune -o ! -type d \
+    -printf '%y\0%s\0%T@\0%p\0' 2>/dev/null)
+  [ $pending -gt 0 ] || tidy
+}
+
+# Takes in the last files, waiting for any still being copied unless they have stalled.
+last_scan() {
+  local stalled=0 told=
+  while :; do
+    progress=
+    retry=1
+    [ $stalled = 0 ] || retry=
+    scan final
+    retry=
+    [ $pending -gt 0 ] || return 0
+    if [ -n "$progress" ]; then stalled=0; else stalled=$((stalled + 1)); fi
+    [ $stalled -lt 15 ] || return 0
+    [ $stalled != 2 ] || [ -n "$told" ] || { told=1 && echo "Waiting for files that are still being copied..."; }
+    sleep 0.6
+  done
+}
+
+save_to_disk() {
+  local answer=
+  printf 'That needs %s, and only %s fits in memory.\n' "$(human "$2")" "$(human "$3")"
+  printf 'Save it in your home folder instead? You would delete it yourself. [y/N] '
+  read -r answer || echo
+  case $answer in [yY]*) ;; *) return 0 ;; esac
+  in_memory='' out='' part='' shown=''
+  open_files "$1"
+  show_folder
+  offer_delete
+  in_memory=1 out=$mem_in part=$mem_root/part
+}
+
+load() {
+  local need room
+  need=$(size_matching "$1") room=$(memory_room)
+  if [ "$need" -gt "$room" ]; then
+    [ -z "$1" ] || save_to_disk "$1" "$need" "$room"
+    return 1
+  fi
+  unlock_folder
+  open_files "$1" || status=1
+  lock_folder
+}
+
+prompt() {
+  [ -n "$everything" ] || echo "Type part of a name to open those files."
+  echo "Press Enter here to close the folder."
+}
+
+open_in_memory() {
+  local dir line file everything=''
+  dir=$(memory_dir) && mem_root=$(mktemp -d "$dir/open-vault.XXXXXX" 2>/dev/null) || return 1
+  mem_root=$(cd "$mem_root" && pwd -P)
+  if [ $kind = backup ]; then
+    mem_out="$mem_root/${here##*/} (add only)"
+    mem_in="$mem_out/Already in the vault (read-only)"
+  else
+    mem_out="$mem_root/${here##*/} (read-only)"
+    mem_in=$mem_out
+  fi
+  mkdir -p "$mem_in" || return 1
+  mem_in_id=$(find "$mem_in" -maxdepth 0 -printf '%i')
+  declare -gA arriving=() failed_at=() noticed=() loaded=()
+  in_memory=1 out=$mem_in part=$mem_root/part
+  if [ ${#paths[@]} = 0 ] || [ "$(size_matching "")" -le "$(memory_room)" ]; then
+    everything=1
+    [ ${#paths[@]} = 0 ] && [ ${#folders[@]} = 0 ] || load ""
+  else
+    echo "This vault is too big to open all at once."
+  fi
+  lock_folder
+  watching=1
+  printf '\nThe vault is open in: %s\n' "$mem_out"
+  if [ $kind = backup ]; then
+    echo "Drop files there to add them. What is already in the vault is read-only."
+  else
+    echo "It is read-only. To add files, use SimpleDrive."
+  fi
+  echo
+  prompt
+  show_folder
+  while :; do
+    if IFS= read -r -t 1 line; then
+      if [ -n "$line" ] && [ "$line" != q ]; then
+        [ -n "$everything" ] || load "$line"
+        prompt
+        continue
+      fi
+    elif [ $? -gt 128 ]; then
+      scan
+      continue
+    else
+      line=eof
+    fi
+    last_scan
+    [ ${#lost[@]} -gt 0 ] && [ "$line" != eof ] || break
+    printf '\nNot added to the vault:\n'
+    for file in "${lost[@]}"; do printf '  %s\n' "$(show "${file#"$mem_out"/}")"; done
+    printf 'Press Enter to go back, or type x to close and lose them: '
+    IFS= read -r line || break
+    case $line in [xX]*) lost=() && break ;; esac
+    prompt
+  done
+  close_memory
+  own_window=
+  unset OPEN_VAULT_RELAUNCHED
+}
+
+close_memory() {
+  local file keep=
+  [ -n "$mem_root" ] || return 0
+  # Only a file that should have been added and couldn't be is worth leaving behind.
+  if [ ${#lost[@]} -gt 0 ]; then
+    for file in "${lost[@]}"; do [ -z "${failed_at[$file]:-}" ] || keep=1; done
+  fi
+  unlock_folder
+  if [ -n "$keep" ]; then
+    printf 'Some files could not be added. Until you restart, they are in: %s\n' "$mem_out"
+  else
+    rm -rf -- "$mem_root"
+    [ -z "$watching" ] || echo "Closed. The folder is gone."
+  fi
+  mem_root='' part='' watching=''
+}
+
 on_exit() {
   local status=$?
+  trap '' INT TERM HUP
+  if [ -n "$mem_root" ]; then
+    release
+    [ -z "$watching" ] || last_scan
+    close_memory
+  fi
   key=
   [ -z "$part" ] || rm -f -- "$part"
   pause
   exit "$status"
 }
 trap on_exit EXIT
-trap 'echo; [ -z "$out" ] || printf "Stopped. Files opened so far are in: %s\n" "$out"; exit 130' INT TERM HUP
+on_signal() {
+  trap '' INT TERM HUP
+  # The window may already be gone, and writing to it would fail.
+  [ "$1" != HUP ] || exec </dev/null >/dev/null 2>&1
+  echo
+  [ -z "$out" ] || [ -n "$in_memory" ] || printf 'Stopped. Files opened so far are in: %s\n' "$out"
+  exit 130
+}
+for signal in INT TERM HUP; do
+  # shellcheck disable=SC2064
+  trap "on_signal $signal" "$signal"
+done
 
 unlock
 if [ $kind = backup ]; then read_backup; else read_regular; fi
 list_files
 
 [ $mode = list ] && exit 0
+status=0
+if [ $mode = ask ] && [ -z "$to_disk" ] && { [ $kind = backup ] || [ ${#paths[@]} != 0 ]; }; then
+  open_in_memory && exit $status
+fi
 if [ ${#paths[@]} = 0 ]; then
   echo "There is nothing to open."
   exit 0
 fi
 
-status=0
 case $mode in
 all) open_files "" || status=1 ;;
 match) open_files "$filter" || status=1 ;;
